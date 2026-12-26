@@ -79,6 +79,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             vault::vault_read_collection,
             vault::vault_write_collection,
+            vault::vault_replace_collection,
             vault::vault_root_path,
             vault::vault_nudge,
             vault::activity_read,

@@ -1,6 +1,7 @@
 "use client";
 
 import { use$, useSelector } from "@legendapp/state/react";
+import { useRouter } from "next/navigation";
 import { useEffect } from "react";
 import { AreaService } from "@/application/services/AreaService";
 import { CommandPalette } from "@/components/CommandPalette";
@@ -23,6 +24,7 @@ import {
   isSettingsOpen$,
   resetCommandPaletteState,
 } from "@/infrastructure/state/ui-store";
+import { registerNavigator } from "@/lib/navigate";
 import { isTauri } from "@/lib/tauri-utils";
 
 /**
@@ -41,6 +43,10 @@ import { isTauri } from "@/lib/tauri-utils";
 export function LayoutClient({ children }: { children: React.ReactNode }) {
   // Enable global keyboard shortcuts (Cmd+K, etc.) - registers once globally
   useGlobalKeyboard();
+
+  // Lets commands (Cmd+1/2/3, palette) switch views without reloading the page
+  const router = useRouter();
+  useEffect(() => registerNavigator((path) => router.push(path)), [router]);
 
   // Attach console to native Tauri log system (forwards console.* to OS log files)
   useEffect(() => {

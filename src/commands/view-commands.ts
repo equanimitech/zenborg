@@ -7,6 +7,7 @@ import {
 } from "@/infrastructure/state/ui-store";
 import { nudgeVault } from "@/infrastructure/vault/adapter";
 import { isTauri } from "@/infrastructure/vault/is-tauri.ts";
+import { navigate } from "@/lib/navigate";
 import type { Command } from "./types";
 
 export const viewCommands: Command[] = [
@@ -40,7 +41,7 @@ export const viewCommands: Command[] = [
     category: "Views",
     keywords: ["plant", "day", "board"],
     action: () => {
-      window.location.href = "/plant";
+      navigate("/plant");
     },
   },
   {
@@ -50,7 +51,7 @@ export const viewCommands: Command[] = [
     category: "Views",
     keywords: ["cultivate", "timeline"],
     action: () => {
-      window.location.href = "/cultivate";
+      navigate("/cultivate");
     },
   },
   {
@@ -60,7 +61,7 @@ export const viewCommands: Command[] = [
     category: "Views",
     keywords: ["harvest", "review"],
     action: () => {
-      window.location.href = "/harvest";
+      navigate("/harvest");
     },
   },
   {

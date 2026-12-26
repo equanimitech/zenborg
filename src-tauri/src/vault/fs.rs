@@ -122,19 +122,47 @@ pub fn read_collection(collection: &str) -> Result<Option<String>, String> {
         .map_err(|e| format!("Failed to read {}: {}", path.display(), e))
 }
 
-/// Write a collection atomically: write to `.tmp` then rename.
-/// Stamps the path in the SelfWriteTracker so the watcher ignores the event.
+/// Write a collection only if its file still holds `expected` (`None`: still
+/// doesn't exist). Returns false, writing nothing, when someone else wrote it
+/// since the caller read it (#252).
+///
+/// The check runs right before the rename. The MCP server takes no lock, so a
+/// write landing in the microseconds between the two can still be lost.
+pub fn replace_collection(
+    collection: &str,
+    expected: Option<&str>,
+    json: &str,
+    tracker: &Arc<SelfWriteTracker>,
+) -> Result<bool, String> {
+    write_if(&collection_path(collection)?, collection, json, tracker, |path| {
+        let current = match fs::read_to_string(path) {
+            Ok(s) => Some(s),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(e) => return Err(format!("Failed to read {}: {}", path.display(), e)),
+        };
+        Ok(current.as_deref() == expected)
+    })
+}
+
+/// Write a collection atomically, whatever the file holds.
 pub fn write_collection(
     collection: &str,
     json: &str,
     tracker: &Arc<SelfWriteTracker>,
 ) -> Result<(), String> {
-    let path = collection_path(collection)?;
-    let tmp_path = path.with_extension("json.tmp");
+    write_if(&collection_path(collection)?, collection, json, tracker, |_| Ok(true)).map(|_| ())
+}
 
-    // Register before the write so the watcher suppresses FSEvents that
-    // arrive even slightly before we return.
-    tracker.register_write(collection, json.as_bytes());
+/// Write to `.tmp`, then rename over `path` if `still_ok(path)` says so.
+/// Stamps the bytes in the SelfWriteTracker so the watcher ignores the event.
+fn write_if(
+    path: &Path,
+    collection: &str,
+    json: &str,
+    tracker: &Arc<SelfWriteTracker>,
+    still_ok: impl Fn(&Path) -> Result<bool, String>,
+) -> Result<bool, String> {
+    let tmp_path = path.with_extension("json.tmp");
 
     let mut file = fs::File::create(&tmp_path)
         .map_err(|e| format!("Failed to create {}: {}", tmp_path.display(), e))?;
@@ -144,10 +172,19 @@ pub fn write_collection(
         .map_err(|e| format!("Failed to fsync {}: {}", tmp_path.display(), e))?;
     drop(file);
 
-    fs::rename(&tmp_path, &path)
+    if !still_ok(path)? {
+        let _ = fs::remove_file(&tmp_path);
+        return Ok(false);
+    }
+
+    // Register before the rename so the watcher suppresses FSEvents that
+    // arrive even slightly before we return.
+    tracker.register_write(collection, json.as_bytes());
+
+    fs::rename(&tmp_path, path)
         .map_err(|e| format!("Failed to rename {} -> {}: {}", tmp_path.display(), path.display(), e))?;
 
-    Ok(())
+    Ok(true)
 }
 
 /// Extract the collection name from a vault file path (e.g. "moments.json" -> "moments").
@@ -159,5 +196,36 @@ pub fn collection_from_path(path: &Path) -> Option<String> {
         Some(stem.to_string())
     } else {
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // `write_if` takes the path, so these never touch the vault env vars.
+    fn replace(path: &Path, expected: Option<&str>, json: &str) -> bool {
+        let tracker = Arc::new(SelfWriteTracker::new());
+        write_if(path, "moments", json, &tracker, |p| {
+            Ok(fs::read_to_string(p).ok().as_deref() == expected)
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn a_refused_write_leaves_the_file_and_no_temp_behind() {
+        let dir = env::temp_dir().join(format!("zenborg-replace-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("moments.json");
+
+        assert!(replace(&path, None, "one"));
+        assert!(!replace(&path, None, "two"), "the file exists by now");
+        assert!(!replace(&path, Some("stale"), "two"));
+        assert_eq!(fs::read_to_string(&path).unwrap(), "one");
+        assert!(!path.with_extension("json.tmp").exists());
+
+        assert!(replace(&path, Some("one"), "two"));
+        assert_eq!(fs::read_to_string(&path).unwrap(), "two");
+        fs::remove_dir_all(&dir).unwrap();
     }
 }
