@@ -222,6 +222,110 @@ fn hostname_from_url(url: &str) -> Option<String> {
     if host.is_empty() { None } else { Some(host.to_lowercase()) }
 }
 
+/// Hostnames of `refs` and `link`, web schemes only: `things://show` is no site.
+fn web_hosts(entity: &Value) -> Vec<String> {
+    let refs = entity.get("refs").and_then(|v| v.as_array()).into_iter().flatten();
+    let mut hosts: Vec<String> = refs
+        .chain(entity.get("link"))
+        .filter_map(|r| r.as_str())
+        .filter(|u| u.starts_with("https://") || u.starts_with("http://"))
+        .filter_map(hostname_from_url)
+        .collect();
+    hosts.dedup();
+    hosts
+}
+
+/// The entity a registry key names, or none.
+fn by_key<'a>(collection: &'a Value, key: &str) -> Option<&'a Value> {
+    collection.as_object()?.values().find(|e| e.get("key").and_then(|k| k.as_str()) == Some(key))
+}
+
+/// Display names of who is at a moment and where. Mirrors `companyOf` in
+/// `plugin/hooks/garden.ts`: an unknown key reads as itself, the gardener is
+/// not company, and a place containing another listed one is left out.
+fn company(moment: &Value, people: &Value, places: &Value) -> (Vec<String>, Vec<String>) {
+    let keys = |field: &str| -> Vec<String> {
+        moment
+            .get(field)
+            .and_then(|v| v.as_array())
+            .map(|a| a.iter().filter_map(|k| k.as_str().map(String::from)).collect())
+            .unwrap_or_default()
+    };
+    let text = |e: &Value, f: &str| e.get(f).and_then(|v| v.as_str()).map(String::from);
+    let who = keys("personIds")
+        .into_iter()
+        .filter_map(|key| match by_key(people, &key) {
+            Some(p) if p.get("isSelf") == Some(&Value::Bool(true)) => None,
+            Some(p) => p
+                .pointer("/aliases/0")
+                .and_then(|v| v.as_str())
+                .map(String::from)
+                .or_else(|| text(p, "name"))
+                .or(Some(key)),
+            None => Some(key),
+        })
+        .collect();
+    let place_keys = keys("placeIds");
+    let mut coarse: HashSet<String> = HashSet::new();
+    for key in &place_keys {
+        let mut up = by_key(places, key).and_then(|p| text(p, "parentKey"));
+        while let Some(k) = up {
+            up = by_key(places, &k).and_then(|p| text(p, "parentKey"));
+            if !coarse.insert(k) {
+                break;
+            }
+        }
+    }
+    let at = place_keys
+        .into_iter()
+        .filter(|k| !coarse.contains(k))
+        .map(|k| by_key(places, &k).and_then(|p| text(p, "name")).unwrap_or(k))
+        .collect();
+    (who, at)
+}
+
+/// What an area means this season: the running cycle's intention for it.
+fn season_of(cycles: &Value, area_id: &str, today: &str) -> Value {
+    let day = |c: &Value, f: &str| {
+        c.get(f).and_then(|v| v.as_str()).map(|s| s.chars().take(10).collect::<String>())
+    };
+    cycles
+        .as_object()
+        .and_then(|m| {
+            m.values().find(|c| {
+                day(c, "startDate").is_some_and(|s| s.as_str() <= today)
+                    && day(c, "endDate").map_or(true, |e| today <= e.as_str())
+            })
+        })
+        .and_then(|c| c.get("areaIntentions"))
+        .and_then(|i| i.get(area_id))
+        .cloned()
+        .unwrap_or(Value::Null)
+}
+
+/// Habits a site can offer: unarchived, with the hosts they link to.
+fn site_habits(habits: &Value, cycles: &Value, today: &str) -> Vec<Value> {
+    let mut list: Vec<&Value> = habits
+        .as_object()
+        .into_iter()
+        .flat_map(|m| m.values())
+        .filter(|h| h.get("isArchived") != Some(&Value::Bool(true)))
+        .collect();
+    list.sort_by_key(|h| h.get("order").and_then(|v| v.as_i64()).unwrap_or(0));
+    list.into_iter()
+        .map(|h| {
+            let area_id = h.get("areaId").and_then(|v| v.as_str()).unwrap_or("");
+            json!({
+                "id": h.get("id"),
+                "name": h.get("name"),
+                "hosts": web_hosts(h),
+                "durationMin": h.get("durationMin"),
+                "season": season_of(cycles, area_id, today),
+            })
+        })
+        .collect()
+}
+
 // ── Handlers ────────────────────────────────────────────────────────────
 
 fn handle_events(msg: &Value, vault: &Path) {
@@ -373,6 +477,11 @@ fn handle_request_policy(vault: &Path) {
         "transforms": transforms,
         "areas": area_list,
         "momentFriction": moment_friction,
+        // Name and hosts alone, so a page load is matched without asking the host.
+        "siteHabits": site_habits(&read_collection(vault, "habits"), &Value::Null, "")
+            .iter()
+            .map(|h| json!({"name": h.get("name"), "hosts": h.get("hosts")}))
+            .collect::<Vec<Value>>(),
     }));
 }
 
@@ -417,6 +526,9 @@ fn handle_request_today_moments(vault: &Path) {
     let areas = read_collection(vault, "areas");
     let configs = read_collection(vault, "phaseConfigs");
     let habits = read_collection(vault, "habits");
+    let cycles = read_collection(vault, "cycles");
+    let people = read_collection(vault, "people");
+    let places = read_collection(vault, "places");
     let active_id = active_moment_id(vault).unwrap_or_default();
 
     let mut today_moments: Vec<(i64, Value)> = Vec::new();
@@ -430,19 +542,12 @@ fn handle_request_today_moments(vault: &Path) {
             let mid = m.get("id").and_then(|v| v.as_str()).unwrap_or("");
             let order = m.get("order").and_then(|v| v.as_i64()).unwrap_or(0);
             // What the intention gate matches a host against: the moment's refs as
-            // hostnames, and the name of the habit it waters.
-            let hosts: Vec<String> = m
-                .get("refs")
-                .and_then(|v| v.as_array())
-                .map(|refs| refs.iter().filter_map(|r| r.as_str()).filter_map(hostname_from_url).collect())
-                .unwrap_or_default();
-            let habit_name = m
-                .get("habitId")
-                .and_then(|v| v.as_str())
-                .and_then(|h| habits.get(h))
-                .and_then(|h| h.get("name"))
-                .cloned()
-                .unwrap_or(Value::Null);
+            // hostnames, its habit's link, and the name of the habit it waters.
+            let habit = m.get("habitId").and_then(|v| v.as_str()).and_then(|h| habits.get(h));
+            let mut hosts = web_hosts(m);
+            hosts.extend(habit.map(web_hosts).unwrap_or_default());
+            let habit_name = habit.and_then(|h| h.get("name")).cloned().unwrap_or(Value::Null);
+            let (who, at) = company(m, &people, &places);
 
             today_moments.push((order, json!({
                 "id": mid,
@@ -457,6 +562,10 @@ fn handle_request_today_moments(vault: &Path) {
                 "status": m.get("status").unwrap_or(&json!("accepted")),
                 "hosts": hosts,
                 "habitName": habit_name,
+                "habitId": m.get("habitId"),
+                "people": who,
+                "places": at,
+                "season": season_of(&cycles, area_id, &today),
             })));
         }
     }
@@ -467,6 +576,7 @@ fn handle_request_today_moments(vault: &Path) {
     write_message(&json!({
         "type": "today_moments",
         "moments": list,
+        "habits": site_habits(&habits, &cycles, &today),
         "currentPhase": current_phase(&configs),
     }));
 }
@@ -557,6 +667,21 @@ fn handle_switch_moment(msg: &Value, vault: &Path) {
     });
 }
 
+/// The gate's plant and start: the habit onto today's board, then the timed
+/// switch, both through the writer. The reply names the moment it made.
+fn handle_plant_moment(msg: &Value, vault: &Path) {
+    let id = msg.get("habitId").and_then(|v| v.as_str()).filter(|s| !s.is_empty() && s.len() <= 128);
+    let minutes = msg.get("minutes").and_then(|v| v.as_u64()).filter(|m| (1..=240).contains(m));
+    let result = match (id, minutes) {
+        (Some(id), Some(min)) => run_mcp(vault, &["plant-moment", id, &min.to_string()]),
+        _ => Err("bad plant_moment".to_string()),
+    };
+    write_message(&match result {
+        Ok(reply) => json!({"type": "moment_planted", "ok": true, "momentId": reply.pointer("/value/momentId")}),
+        Err(e) => json!({"type": "moment_planted", "ok": false, "error": e}),
+    });
+}
+
 /// The reflection at the end of a gate's switch, through the writer.
 fn handle_reflect(msg: &Value, vault: &Path) {
     let field = |k: &str| msg.get(k).and_then(|v| v.as_str()).filter(|s| s.len() <= 500);
@@ -601,6 +726,7 @@ fn main() {
             "request_today_moments" => handle_request_today_moments(&vault),
             "request_events" => handle_request_events(&msg, &vault),
             "switch_moment" => handle_switch_moment(&msg, &vault),
+            "plant_moment" => handle_plant_moment(&msg, &vault),
             "reflect" => handle_reflect(&msg, &vault),
             // Never drop silently: a stale extension speaking a retired
             // message name (request_armed, before f0eb615) must hear why it
@@ -645,6 +771,57 @@ mod pointer_tests {
         assert_eq!(resolve_active(&json!({}), T0), None);
         let p = json!({"momentId": "a", "at": "x", "until": "soon"});
         assert_eq!(resolve_active(&p, T0), Some("a".into()));
+    }
+}
+
+#[cfg(test)]
+mod dive_tests {
+    use super::*;
+
+    #[test]
+    fn company_reads_names_and_the_finest_place() {
+        let people = json!({
+            "1": {"key": "ada", "name": "Ada Example", "aliases": ["Ada"]},
+            "2": {"key": "me", "name": "Me", "isSelf": true}
+        });
+        let places = json!({
+            "1": {"key": "cafe", "name": "Avalon Cafe", "parentKey": "avalon"},
+            "2": {"key": "avalon", "name": "Avalon", "parentKey": null}
+        });
+        let m = json!({"personIds": ["ada", "me", "zoe"], "placeIds": ["avalon", "cafe"]});
+        assert_eq!(
+            company(&m, &people, &places),
+            (vec!["Ada".to_string(), "zoe".to_string()], vec!["Avalon Cafe".to_string()])
+        );
+        assert_eq!(company(&json!({}), &json!({}), &json!({})), (vec![], vec![]));
+    }
+
+    #[test]
+    fn a_place_loop_ends() {
+        let places = json!({"1": {"key": "a", "parentKey": "b"}, "2": {"key": "b", "parentKey": "a"}});
+        company(&json!({"placeIds": ["a"]}), &json!({}), &places);
+    }
+
+    #[test]
+    fn hosts_come_from_web_links_only() {
+        let h = json!({"refs": ["things:///show?id=1"], "link": "https://www.chess.com/play"});
+        assert_eq!(web_hosts(&h), vec!["www.chess.com".to_string()]);
+    }
+
+    #[test]
+    fn archived_habits_are_left_out_and_the_season_is_the_running_one() {
+        let habits = json!({
+            "c": {"id": "c", "name": "Chess", "areaId": "fun", "link": "https://chess.com"},
+            "o": {"id": "o", "name": "Old", "areaId": "fun", "isArchived": true}
+        });
+        let cycles = json!({
+            "p": {"startDate": "2026-01-01", "endDate": "2026-03-01", "areaIntentions": {"fun": "past"}},
+            "r": {"startDate": "2026-10-01", "endDate": null, "areaIntentions": {"fun": "one game well"}}
+        });
+        let list = site_habits(&habits, &cycles, "2026-10-31");
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0]["season"], "one game well");
+        assert_eq!(list[0]["hosts"], json!(["chess.com"]));
     }
 }
 

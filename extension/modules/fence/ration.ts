@@ -30,7 +30,15 @@ export const RATION_DAY_START_HOUR = 7;
 
 export const rationDay = (ts: number): string => localDay(ts - RATION_DAY_START_HOUR * 3_600_000);
 
-const covers = (domain: string, host: string) => host === domain || host.endsWith(`.${domain}`);
+/** When the running ration day began. */
+export function startOfRationDay(ts: number): number {
+  const d = new Date(ts);
+  if (d.getHours() < RATION_DAY_START_HOUR) d.setDate(d.getDate() - 1);
+  d.setHours(RATION_DAY_START_HOUR, 0, 0, 0);
+  return d.getTime();
+}
+
+export const covers = (domain: string, host: string) => host === domain || host.endsWith(`.${domain}`);
 
 function budgeted(fences: Fences): Fence[] {
   return Object.values(fences).filter((f) => f.budget !== undefined);

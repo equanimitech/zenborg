@@ -2,7 +2,7 @@ import { browser } from "wxt/browser";
 import { startActivityWriter } from "@/modules/activity/writer";
 import { syncFenceRules } from "@/modules/fence/project";
 import { allLifts, fenceCache, liveFences, openingsCache, passLifts, rationSpent } from "@/modules/fence/store";
-import { hasOpenRation, poolMinutes, rationDay } from "@/modules/fence/ration";
+import { hasOpenRation, poolMinutes, rationDay, startOfRationDay } from "@/modules/fence/ration";
 import { mergeById } from "@/modules/fence/deliveries";
 import { readEventsSince } from "@/modules/activity/log";
 import { nextScheduleBoundary } from "@/modules/fence/parse";
@@ -10,7 +10,6 @@ import { BLOCK_HIT_KIND, blockHitPayload, nextLiftEdge } from "@/modules/fence/l
 import { settleLifts } from "@/modules/fence/pass";
 import { shouldWall } from "@/modules/fence/wall";
 import type { Fence } from "@/modules/fence/types";
-import { startOfLocalDay } from "@/modules/activity/events";
 import { flushToHost, queryEvents } from "@/modules/relay/client";
 
 const SCHEDULE_ALARM = "zenborg-schedule-edge";
@@ -32,7 +31,7 @@ async function recountRations(): Promise<void> {
     browser.alarms.create(RATION_ALARM, { periodInMinutes: 1 });
   }
   try {
-    const since = startOfLocalDay(now);
+    const since = startOfRationDay(now);
     // ponytail: re-reads the whole day from the host every minute; cache the host slice if it shows up in profiles
     const [host, outbox] = await Promise.all([queryEvents(since), readEventsSince(since)]);
     const minutes = poolMinutes(mergeById(host, outbox), fences, now);

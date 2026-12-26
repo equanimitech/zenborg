@@ -4,6 +4,7 @@ import * as path from "node:path";
 import { describe, expect, it } from "vitest";
 import { wakingDayKey } from "../src/domain/attention/ActiveMoment.ts";
 import {
+  plantMoment,
   reflect,
   reflectionLine,
   runGateCommand,
@@ -63,6 +64,44 @@ describe("activeMoment.json round trip", () => {
     expect(switchMoment(root, "yt", 0, NOW).ok).toBe(false);
     expect(switchMoment(root, "yt", 999, NOW).ok).toBe(false);
     expect(fs.existsSync(activeMomentPath(root))).toBe(false);
+  });
+});
+
+describe("planting from the browser", () => {
+  const garden = () => {
+    const root = vault({});
+    const put = (name: string, v: unknown) => fs.writeFileSync(path.join(root, `${name}.json`), JSON.stringify(v));
+    put("areas", { fun: { id: "fun", name: "Leisure" } });
+    put("habits", { ch: { id: "ch", name: "Chess", areaId: "fun" }, old: { id: "old", name: "Old", areaId: "fun", isArchived: true } });
+    put("phaseConfigs", { e: { phase: "EVENING", label: "Evening", startHour: 18, endHour: 22 } });
+    return root;
+  };
+  const moments = (root: string) =>
+    Object.values(JSON.parse(fs.readFileSync(path.join(root, "moments.json"), "utf8"))) as Record<string, unknown>[];
+
+  it("plants into the running phase and starts it, timed", () => {
+    const root = garden();
+    const r = plantMoment(root, "ch", 30, NOW);
+    expect(r.ok).toBe(true);
+    expect(moments(root)).toHaveLength(1);
+    expect(moments(root)[0]).toMatchObject({ habitId: "ch", name: "Chess", day: TODAY, phase: "EVENING" });
+    expect(rawPointer(root)).toMatchObject({ momentId: moments(root)[0].id, until: new Date(NOW.getTime() + 30 * 60_000).toISOString() });
+  });
+
+  it("a second click starts the one already planted", () => {
+    const root = garden();
+    plantMoment(root, "ch", 30, NOW);
+    expect(plantMoment(root, "ch", 15, NOW).ok).toBe(true);
+    expect(moments(root)).toHaveLength(1);
+  });
+
+  it("a refusal plants nothing", () => {
+    const root = garden();
+    expect(plantMoment(root, "ch", 0, NOW).ok).toBe(false);
+    expect(plantMoment(root, "old", 15, NOW).ok).toBe(false);
+    expect(plantMoment(root, "none", 15, NOW).ok).toBe(false);
+    expect(plantMoment(root, "ch", 15, new Date(2026, 9, 31, 23, 0)).ok).toBe(false);
+    expect(moments(root)).toHaveLength(0);
   });
 });
 

@@ -55,14 +55,17 @@ import {
 import { clickGatesOf, videoStartGatesOf } from "../friction/gate/click";
 import { evaluateMomentGate } from "../friction/gate/moment";
 import {
-  gateMomentFor,
+  isLinked,
+  offerFor,
   readReflectRequest,
   readStartRequest,
   reflectionDue,
   type GateSession,
   type StartOffer,
 } from "../friction/gate/intention";
-import { queryTodayMoments, reflectOnMoment, switchMoment } from "../relay/client";
+import { siteHabits } from "../friction/policy/store";
+import { isArrival } from "../friction/gate/arrival";
+import { plantMoment, queryTodayMoments, reflectOnMoment, switchMoment } from "../relay/client";
 import { fencesFor, gatesFrom } from "../fence/parse";
 import { liveFences } from "../fence/store";
 import { blockInfo, usePass } from "../fence/pass";
@@ -100,16 +103,31 @@ function fenceGatesFor(fences: Fences, host: string) {
 /** The switch an intention gate started, until its reflection is asked. */
 const gateSession = storage.defineItem<GateSession | null>("local:friction:gateSession", { fallback: null });
 
+/** When each linked host last loaded a page, so its offer shows once per arrival. */
+const offerLastSeen = storage.defineItem<Record<string, number>>("local:friction:offerLastSeen", { fallback: {} });
+
 /**
- * A firing gate carries the start offer when a moment for this host is planted
- * today. Asked only on a firing, so a quiet poll makes no host round trip.
+ * The quiet offer for a page that just loaded: only on a host some habit is
+ * linked to, only on arriving there. Reloads inside the stay refresh it.
+ */
+async function arrivalOffer(domain: string): Promise<StartOffer | null> {
+  const now = Date.now();
+  const seen = await offerLastSeen.getValue();
+  await offerLastSeen.setValue({ ...seen, [domain]: now });
+  if (!isArrival(seen[domain] ?? null, now)) return null;
+  return offerFor(domain, await queryTodayMoments());
+}
+
+/**
+ * A firing gate carries the start offer when this host has a moment planted
+ * today, or a habit to plant. Asked only on a firing, so a quiet poll makes no host round trip.
  */
 async function withStartOffer<V extends { readonly fire?: boolean }>(
   verdict: V,
   domain: string
 ): Promise<V & { start?: StartOffer }> {
   if (verdict.fire !== true) return verdict;
-  const offer = gateMomentFor(domain, (await queryTodayMoments()).moments);
+  const offer = offerFor(domain, await queryTodayMoments());
   return offer === null ? verdict : { ...verdict, start: offer };
 }
 
@@ -331,7 +349,13 @@ export function startActivityWriter(): WriteFn {
           // migration step 5: the policy mirror's gate list came from
           // `~/.zenborg/keel/rules/*.json`, which is retired.
           const gates = domain === null ? [] : fenceGatesFor(await liveFences(), domain);
+          const linked =
+            domain !== null && sender.frameId === 0 && isLinked(domain, await siteHabits.getValue());
+          // An entry gate asks on arrival and carries the offer itself.
+          const quiet = linked && !gates.some((g) => g.entry === true);
           return {
+            linked,
+            offer: quiet ? await arrivalOffer(domain).catch(() => null) : null,
             observed: sensorAllowed(domain, tiers.video),
             deep: sensorAllowed(domain, tiers.deep),
             gate: gates[0] ?? null,
@@ -417,19 +441,26 @@ export function startActivityWriter(): WriteFn {
       }
       return queryTodayMoments()
         .then(async (board) => {
-          const offer = gateMomentFor(domain, board.moments);
-          if (offer?.momentId !== start.momentId) return { ok: false };
-          const ok = await switchMoment(start.momentId, start.minutes);
-          if (ok) {
+          const offer = offerFor(domain, board);
+          if (offer === null || offer.momentId !== start.momentId || offer.habitId !== start.habitId) {
+            return { ok: false };
+          }
+          const momentId =
+            start.habitId !== undefined
+              ? await plantMoment(start.habitId, start.minutes)
+              : start.momentId !== undefined && (await switchMoment(start.momentId, start.minutes))
+                ? start.momentId
+                : null;
+          if (momentId !== null) {
             await gateSession.setValue({
               domain,
-              momentId: offer.momentId,
+              momentId,
               name: offer.name,
               intention: start.intention,
               until: Date.now() + start.minutes * 60_000,
             });
           }
-          return { ok };
+          return { ok: momentId !== null };
         })
         .catch(() => ({ ok: false }));
     }

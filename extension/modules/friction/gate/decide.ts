@@ -9,9 +9,10 @@
  * and the two would drift.
  */
 
-import { bouts, createDomain } from "../../domain";
-import { startOfLocalDay } from "@/modules/activity/events";
-import { queryEvents } from "@/modules/relay/client";
+import { BOUT_GAP_MS, bouts, createDomain, type ActivityEvent } from "../../domain";
+import { readEventsSince } from "@/modules/activity/log";
+import { covers, startOfRationDay } from "../../fence/ration";
+import { queryAllEvents } from "@/modules/relay/client";
 import { storage } from "wxt/storage";
 import { crossingsOf, gateAtRung, NO_CROSSINGS, recordCrossing, type Crossings } from "./ladder";
 import { DEFAULT_WINDOW_MS, type DecisionPoint } from "../../fence/events";
@@ -134,35 +135,45 @@ export const gateCrossings = storage.defineItem<Crossings>("local:friction:gateC
 /**
  * Day key on the SAME boundary the dwell read uses.
  *
- * These must not disagree. `dwellTodayFor` reads from `startOfLocalDay`, so a
- * UTC-based key would leave a window (two hours, in Paris in August) where
- * dwell has already reset to ~0 while `lastFiredAtMs` still holds the previous
- * day's total — during which the gate silently never fires. That window falls
- * just after local midnight, which is exactly when a long night session is
- * running.
+ * These must not disagree: a key that turned at another hour would leave a window
+ * where dwell has already reset to ~0 while `lastFiredAtMs` still holds the
+ * previous day's total, during which the gate silently never fires. The day turns
+ * at 07h, as the rations' does: midnight falls inside a long evening.
  */
 export function dayKey(now: number): string {
-  return String(startOfLocalDay(now));
+  return String(startOfRationDay(now));
 }
 
-/** Attended ms today across `domains`, via the shared bout derivation.
+/** Attended ms today across `domains` and their subdomains, up to `now`, via the
+ * shared bout derivation. Null when the host cannot be read: unknown is not zero.
  *
- * Reads from the native host (the store) rather than the local IndexedDB
- * outbox: the relay deletes events on ack, so after a flush the outbox
- * holds at most a few minutes of events — never enough for a multi-minute
- * gate threshold. The host holds the full day. When the host is unreachable,
- * queryEvents returns [] — but then no events have been flushed either, so
- * the outbox would be equally empty. */
+ * The host holds the day up to the last flush, the outbox what came after. The
+ * outbox is read first: an event flushed between the two reads is then seen twice
+ * (`bouts` dedups by id), never missed. A domain-less mark at `now` closes the
+ * stretch still running, which no event has closed yet; past the bout timeout it
+ * stands at the timeout, so a long quiet read stops counting instead of vanishing. */
 export async function dwellTodayFor(
   domains: readonly string[],
   now: number = Date.now()
-): Promise<number> {
-  const wanted = new Set(domains.map((d) => createDomain(d)));
-  const events = await queryEvents(startOfLocalDay(now));
+): Promise<number | null> {
+  const wanted = domains.map((d) => createDomain(d));
+  const since = startOfRationDay(now);
+  const outbox = await readEventsSince(since);
+  const stored = await queryAllEvents(since);
+  if (stored === null) return null;
+  const events = [...stored, ...outbox];
+  const lastTs = events.reduce((t, e) => Math.max(t, e.ts), 0);
+  const until = (ts: number) => attended(events, wanted, ts);
+  return Math.max(until(now), until(Math.min(now, lastTs + BOUT_GAP_MS)));
+}
+
+/** Ms on `wanted` when the log is read as ending at `ts`. */
+function attended(events: readonly ActivityEvent[], wanted: readonly string[], ts: number): number {
+  const mark = { id: "dwell_mark", surface: "browser", kind: "dwell_mark", ts, sessionId: "", payload: {} } as const;
   let total = 0;
-  for (const bout of bouts(events)) {
+  for (const bout of bouts([...events, mark])) {
     for (const [domain, ms] of bout.byDomain) {
-      if (wanted.has(domain)) {
+      if (wanted.some((d) => covers(d, domain))) {
         total += ms;
       }
     }
@@ -172,7 +183,8 @@ export async function dwellTodayFor(
 
 export interface GateVerdict {
   readonly fire: boolean;
-  readonly dwellMs: number;
+  /** Attended ms today; null when it could not be counted. */
+  readonly dwellMs: number | null;
   /**
    * Which rule fired. Present only on a firing, and it travels all the way to
    * the page and back so the delivery and its settlement name the same thing —
@@ -272,6 +284,9 @@ export async function evaluateGate(
     };
   }
   const dwellMs = await dwellTodayFor(g.domains, now);
+  if (dwellMs === null) {
+    return { fire: false, dwellMs };
+  }
   const fired = await gateFiredAt.getValue();
   const reading: GateReading = {
     dwellMs,
@@ -362,7 +377,7 @@ export async function evaluateVideoStartGate(
     return { fire: false, dwellMs: 0 };
   }
   const dwellMs = await dwellTodayFor(g.domains, now);
-  if (dwellMs < g.videoStart * 60_000) {
+  if (dwellMs === null || dwellMs < g.videoStart * 60_000) {
     return { fire: false, dwellMs };
   }
   const point = decisionPoint(g, "video_start", rung, draw);
@@ -449,7 +464,7 @@ export async function evaluateGates(
     points.push(...(verdict.points ?? []));
     if (!verdict.fire) {
       if (!best.fire) {
-        best = { ...best, dwellMs: Math.max(best.dwellMs, verdict.dwellMs) };
+        best = { ...best, dwellMs: Math.max(best.dwellMs ?? 0, verdict.dwellMs ?? 0) };
       }
       continue;
     }

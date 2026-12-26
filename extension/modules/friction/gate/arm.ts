@@ -17,7 +17,7 @@ import { clickGateHit, createReplay, type ClickGate } from "./click";
 import { safeRedirect, type GateFriction } from "./decide";
 import { isAdPlaying, videoKey } from "./videoKey";
 import type { StartOffer } from "./intention";
-import { showGate, showReflection, type StartChoice } from "./overlay";
+import { showGate, showOffer, showReflection, type StartChoice } from "./overlay";
 
 /** The overlay's start option: a choice is sent to the background, which asks the writer. */
 function startOption(offer: StartOffer | undefined) {
@@ -26,7 +26,11 @@ function startOption(offer: StartOffer | undefined) {
     ...offer,
     onStart: (choice: StartChoice): void => {
       void browser.runtime
-        .sendMessage({ type: "kairos-gate-start", momentId: offer.momentId, ...choice })
+        .sendMessage({
+          type: "kairos-gate-start",
+          ...(offer.momentId !== undefined ? { momentId: offer.momentId } : { habitId: offer.habitId }),
+          ...choice,
+        })
         .catch(() => {
           // Background asleep: the page proceeds as a plain click-through.
         });
@@ -34,11 +38,17 @@ function startOption(offer: StartOffer | undefined) {
   };
 }
 
+/** The quiet offer on arriving at a linked site. Not now writes nothing and holds for the visit. */
+export async function armOffer(offer: StartOffer): Promise<void> {
+  const choice = await showOffer(offer);
+  if (choice !== null) startOption(offer)?.onStart(choice);
+}
+
 const POLL_MS = 30_000;
 
 interface GateVerdictMessage {
   readonly fire?: boolean;
-  readonly dwellMs?: number;
+  readonly dwellMs?: number | null;
   /** Which rule fired. Sent back with the settlement so the two join. */
   readonly ruleId?: string;
   readonly friction?: GateFriction;
@@ -86,7 +96,7 @@ export function armDwellGate(): void {
         type: "intention",
         prompt: verdict.prompt ?? "Is this still what you came for?",
       },
-      dwellMinutes: Math.floor((verdict.dwellMs ?? 0) / 60_000),
+      dwellMs: verdict.dwellMs ?? null,
       proceedLabel: verdict.proceed?.label ?? "Keep watching",
       abortLabel: verdict.abort?.label ?? "Close the tab",
       start: startOption(verdict.start),
@@ -183,7 +193,7 @@ export function armClickGate(gates: readonly ClickGate[]): void {
     if (verdict.fire === true && verdict.friction !== undefined) {
       proceeded = await showGate({
         friction: verdict.friction,
-        dwellMinutes: Math.floor((verdict.dwellMs ?? 0) / 60_000),
+        dwellMs: verdict.dwellMs ?? null,
         proceedLabel: verdict.proceed?.label ?? "Continue",
         abortLabel: verdict.abort?.label ?? "Not now",
         start: startOption(verdict.start),
@@ -254,7 +264,7 @@ export function armVideoStartGate(ruleIds: readonly string[]): void {
     showing = true;
     const proceeded = await showGate({
       friction: verdict.friction,
-      dwellMinutes: Math.floor((verdict.dwellMs ?? 0) / 60_000),
+      dwellMs: verdict.dwellMs ?? null,
       proceedLabel: verdict.proceed?.label ?? "Continue",
       abortLabel: verdict.abort?.label ?? "Close the tab",
       start: startOption(verdict.start),

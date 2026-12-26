@@ -7,6 +7,7 @@
  * one-shot CLI shape as `refresh-spend` — so the MCP stays the one writer.
  *
  *   zenborg-mcp switch-moment <momentId> <minutes>
+ *   zenborg-mcp plant-moment <habitId> <minutes>
  *   zenborg-mcp reflect <momentId> <text> [--intention <words>]
  *
  * Each prints one JSON line and exits non-zero on refusal.
@@ -15,6 +16,8 @@ import {
   staleReason,
   wakingDayKey,
 } from "../src/domain/attention/ActiveMoment.ts";
+import { resolveAddMoment } from "./moments.js";
+import { phaseForStartTime } from "./validation.js";
 import {
   type ActiveMomentPointer,
   type DayNote,
@@ -46,6 +49,54 @@ export function switchMoment(
     ok: true,
     value: writeActiveMoment(root, momentId, now.toISOString(), minutes),
   };
+}
+
+/**
+ * Plant `habitId` in the running phase, then switch to it. A habit already on
+ * today's board is switched to instead, so a second click plants nothing.
+ */
+export function plantMoment(
+  root: string,
+  habitId: string,
+  minutes: number,
+  now: Date = new Date(),
+): Result<ActiveMomentPointer> {
+  // Checked before the write: a refused switch must not leave a moment behind.
+  if (!Number.isInteger(minutes) || minutes < 1 || minutes > MAX_SWITCH_MIN) {
+    return { ok: false, error: `minutes must be 1–${MAX_SWITCH_MIN}` };
+  }
+  const day = wakingDayKey(now);
+  const moments = readCollection(root, "moments");
+  const planted = Object.values(moments).find(
+    (m) => m.habitId === habitId && m.day === day,
+  );
+  if (planted) return switchMoment(root, planted.id, minutes, now);
+
+  const phaseConfigs = readCollection(root, "phaseConfigs");
+  const p = (n: number) => String(n).padStart(2, "0");
+  const phase = phaseForStartTime(
+    `${p(now.getHours())}:${p(now.getMinutes())}`,
+    Object.values(phaseConfigs),
+  );
+  if (!phase) return { ok: false, error: "no phase right now" };
+  const added = resolveAddMoment(
+    { habitId, day, phase },
+    {
+      areas: readCollection(root, "areas"),
+      habits: readCollection(root, "habits"),
+      cycles: readCollection(root, "cycles"),
+      cyclePlans: readCollection(root, "cyclePlans"),
+      moments,
+      phaseConfigs,
+      now,
+    },
+  );
+  if (!added.ok) return { ok: false, error: added.error };
+  writeCollection(root, "moments", {
+    ...moments,
+    [added.moment.id]: added.moment,
+  });
+  return switchMoment(root, added.moment.id, minutes, now);
 }
 
 /** One markdown line: the moment, the intention named at the gate, what it gave. */
@@ -127,6 +178,9 @@ export function runGateCommand(
   };
   if (command === "switch-moment") {
     return switchMoment(root, rest[0] ?? "", Number(rest[1]));
+  }
+  if (command === "plant-moment") {
+    return plantMoment(root, rest[0] ?? "", Number(rest[1]));
   }
   if (command === "reflect") {
     return reflect(root, rest[0] ?? "", rest[1] ?? "", flag("--intention"));

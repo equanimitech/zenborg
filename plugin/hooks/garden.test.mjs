@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-const { reading, matchHabits } = await import("./garden.ts");
+const { reading, matchHabits, levelOf, searchTaps, tapLabel } = await import("./garden.ts");
 
 const TODAY = "2026-10-27";
 const at = (h, m = 0) => new Date(2026, 9, 27, h, m);
@@ -14,24 +14,39 @@ const vault = (over = {}) => ({ active: {}, moments: {}, habits: {}, areas, phas
 const moment = (id, name, phase, extra = {}) => ({ id, name, day: TODAY, phase, ...extra });
 const filmMoment = (phase) => moment("n", "film", phase, { areaId: "fun" });
 
-test("a fresh active moment: status only, no band", () => {
+test("in a moment: the dive, no offers, no clock", () => {
   const r = reading(
     vault({ active: { momentId: "n", at: at(8).toISOString() }, moments: { n: filmMoment("MORNING") } }),
     at(9),
   );
-  assert.deepEqual(r, { status: "≋ 🍿 film · 60m", band: null });
+  assert.equal(r.status, "≋ 🍿 film");
+  assert.equal(r.band, null);
+  assert.equal(r.dive.momentId, "n");
+  assert.equal(r.dive.line, "≋ 🍿 film");
 });
 
-test("a timed switch counts down to its until", () => {
-  const active = { momentId: "n", at: at(8).toISOString(), until: at(9, 15).toISOString() };
-  const r = reading(vault({ active, moments: { n: filmMoment("MORNING") } }), at(9));
-  assert.equal(r.status, "≋ 🍿 film · 15m left");
+test("a running timer from the browser gate is not cut short by the phase", () => {
+  const over = (until) => vault({ active: { momentId: "n", at: at(6).toISOString(), until }, moments: { n: filmMoment("AFTERNOON") } });
+  assert.equal(reading(over(at(9, 15).toISOString()), at(9)).dive?.momentId, "n");
+  assert.equal(reading(over(at(8, 45).toISOString()), at(9)).dive, null);
+});
+
+test("a moment of another phase, set since this one began, was meant", () => {
+  const over = (setAt) => vault({ active: { momentId: "n", at: setAt.toISOString() }, moments: { n: filmMoment("AFTERNOON") } });
+  assert.equal(reading(over(at(7, 1)), at(9)).dive?.momentId, "n");
+  assert.equal(reading(over(at(6, 59)), at(9)).dive, null);
+});
+
+test("a night past midnight began yesterday", () => {
+  const phases = { n: { phase: "NIGHT", label: "Night", startHour: 22, endHour: 6 } };
+  const v = vault({ phases, active: { momentId: "n", at: at(23).toISOString() }, moments: { n: filmMoment("EVENING") } });
+  assert.equal(reading(v, new Date(2026, 9, 28, 1)).dive?.momentId, "n");
 });
 
 test("an active moment from another phase offers three of this phase's moments, in order", () => {
   const r = reading(
     vault({
-      active: { momentId: "n", at: at(8).toISOString() },
+      active: { momentId: "n", at: at(6).toISOString() },
       moments: {
         n: filmMoment("AFTERNOON"),
         d: moment("d", "read", "MORNING", { order: 4 }),
@@ -48,6 +63,7 @@ test("an active moment from another phase offers three of this phase's moments, 
     phase: "MORNING",
     line: "≋ film is from the afternoon",
     taps: [
+      { kind: "tend", momentId: "n", label: "Still film" },
       { kind: "tend", momentId: "a", label: "🧘 sit" },
       { kind: "tend", momentId: "b", label: "🥐 tea" },
       { kind: "tend", momentId: "c", label: "🟰 walk" },
@@ -55,17 +71,10 @@ test("an active moment from another phase offers three of this phase's moments, 
   });
 });
 
-test("an active moment set over two hours ago is stale, and is not offered to itself", () => {
-  const r = reading(
-    vault({
-      active: { momentId: "n", at: at(7).toISOString() },
-      moments: { n: filmMoment("MORNING"), a: moment("a", "sit", "MORNING", { emoji: "🧘" }) },
-    }),
-    at(10),
-  );
-  assert.equal(r.status, "≋ 🍿 film · set 3h ago");
-  assert.equal(r.band.line, "≋ film was set 3h ago");
-  assert.deepEqual(r.band.taps, [{ kind: "tend", momentId: "a", label: "🧘 sit" }]);
+test("hours in the same phase never go stale", () => {
+  const r = reading(vault({ active: { momentId: "n", at: at(7).toISOString() }, moments: { n: filmMoment("MORNING") } }), at(12, 59));
+  assert.equal(r.status, "≋ 🍿 film");
+  assert.equal(r.band, null);
 });
 
 test("nothing planted: habits of this phase, unarchived, in order, as plant taps", () => {
@@ -101,7 +110,7 @@ test("a pointer to a moment off today's board reads as none", () => {
 });
 
 test("nothing to offer: status only", () => {
-  assert.deepEqual(reading(vault(), at(9)), { status: "≋ Morning", band: null });
+  assert.deepEqual(reading(vault(), at(9)), { status: "≋ Morning", band: null, dive: null });
 });
 
 test("habits in other phases only: the band stays, with no taps, so search remains", () => {
@@ -182,25 +191,72 @@ test("band habits: a declared path beats the name fallback, deepest prefix wins"
   assert.equal(first("/w/zen/deep/x"), "k1");
 });
 
-const timed = (extra, active = { at: at(8).toISOString() }, now = at(8, 23)) =>
-  reading(
-    vault({ active: { momentId: "n", ...active }, moments: { n: { ...filmMoment("MORNING"), ...extra } } }),
-    now,
-  ).status;
+const people = {
+  1: { key: "ada", name: "Ada Example", aliases: ["Ada"] },
+  2: { key: "cal", name: "Cal" },
+  3: { key: "me", name: "Me", isSelf: true },
+};
+const places = {
+  1: { key: "cafe", name: "Avalon Cafe", parentKey: "avalon" },
+  2: { key: "avalon", name: "Avalon", parentKey: null },
+};
+const cycles = { c: { id: "c", startDate: "2026-10-01", endDate: null, areaIntentions: { fun: "slow evenings\nmore" } } };
 
-test("timer: elapsed minutes without a duration, floored, 0m under a minute", () => {
-  assert.equal(timed({}), "≋ 🍿 film · 23m");
-  assert.equal(timed({}, undefined, new Date(at(8).getTime() + 30_000)), "≋ 🍿 film · 0m");
+test("the dive holds who, where, season, guidance and links", () => {
+  const v = vault({
+    people, places, cycles,
+    habits: { h: { id: "h", name: "dinner", areaId: "fun", guidance: "phones away\nlong text", link: "https://example.com/menu" } },
+    moments: { n: { ...filmMoment("MORNING"), name: "dinner", habitId: "h", personIds: ["me", "ada", "cal"], placeIds: ["avalon", "cafe"], refs: ["https://example.com/menu"] } },
+    active: { momentId: "n", at: at(8).toISOString() },
+  });
+  const r = reading(v, at(9));
+  assert.deepEqual(r.dive, {
+    momentId: "n",
+    line: "≋ 🍿 dinner · with Ada and Cal · at Avalon Cafe",
+    season: "slow evenings",
+    guidance: "phones away",
+    links: ["https://example.com/menu"],
+  });
+  assert.equal(r.status, "≋ 🍿 dinner · Ada +1");
 });
 
-test("timer: minutes left with a duration, rounded up; quiet once time is up", () => {
-  assert.equal(timed({ durationMin: 30 }), "≋ 🍿 film · 7m left");
-  assert.equal(timed({ durationMin: 23 }), "≋ 🍿 film");
-  assert.equal(timed({ durationMin: 20 }), "≋ 🍿 film");
+test("tapLabel: first name, else the place, else the label; an unknown key reads as itself", () => {
+  const v = vault({ people, places });
+  const l = (m) => tapLabel(v, { id: "x", name: "tea", ...m });
+  assert.equal(l({ personIds: ["zoe"] }), "tea · zoe");
+  assert.equal(l({ personIds: ["me"], placeIds: ["cafe"] }), "tea · Avalon Cafe");
+  assert.equal(l({}), "tea");
 });
 
-test("timer: no active.at means no counter", () => {
-  assert.equal(timed({}, {}), "≋ 🍿 film");
+test("the dive's levels: areas with something in them, the session's own first; then moments and habits, most planted first", () => {
+  const areas = {
+    fun: { id: "fun", name: "Leisure", order: 1 },
+    th: { id: "th", name: "Themia", order: 2 },
+    no: { id: "no", name: "Empty", order: 0 },
+  };
+  const h = (id, extra = {}) => ({ id, name: id, areaId: "fun", ...extra });
+  const v = vault({
+    areas, cycles,
+    habits: { rare: h("rare"), often: h("often"), here: h("here"), taper: h("taper", { attitude: "PRUNING" }), api: h("api", { areaId: "th" }) },
+    moments: {
+      now: moment("now", "here", "MORNING", { habitId: "here" }),
+      p1: { ...moment("p1", "often", "MORNING", { habitId: "often" }), day: "2026-10-20" },
+    },
+  });
+  assert.deepEqual(levelOf(v, null, at(9), "/x/themia").taps.map((t) => t.areaId), ["th", "fun"]);
+  const fun = levelOf(v, "fun", at(9));
+  assert.equal(fun.season, "slow evenings");
+  assert.deepEqual(fun.taps.map((t) => t.momentId ?? t.habitId), ["now", "often", "rare"]);
+  assert.equal(levelOf(v, null, at(22)), null);
+});
+
+test("search finds this phase's moments, habits and areas, and never plants what is already here", () => {
+  const v = vault({
+    habits: { h: { id: "h", name: "film club", areaId: "fun" }, g: { id: "g", name: "film notes" } },
+    areas: { fun: { id: "fun", name: "Films" } },
+    moments: { n: moment("n", "film club", "MORNING", { habitId: "h" }) },
+  });
+  assert.deepEqual(searchTaps(v, "film", at(9)).map((t) => t.kind), ["tend", "plant", "area"]);
 });
 
 const { resolveNow } = await import("./garden.ts");
@@ -244,5 +300,5 @@ test("a label that already starts with the glyph is not prefixed twice", () => {
     moments: { s: { id: "s", name: "zenborg", emoji: "≋", day: TODAY, phase: "MORNING" } },
     active: { momentId: "s", at: new Date(at(9).getTime() - 60_000).toISOString() },
   });
-  assert.equal(reading(v, at(9)).status, "≋ zenborg · 1m");
+  assert.equal(reading(v, at(9)).status, "≋ zenborg");
 });

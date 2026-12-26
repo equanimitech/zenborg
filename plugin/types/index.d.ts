@@ -1,6 +1,11 @@
 export type Tap =
   | { kind: 'tend'; momentId: string; label: string }
   | { kind: 'plant'; habitId: string; label: string }
+  /** One level down: opens the area, writes nothing. */
+  | { kind: 'area'; areaId: string; label: string }
+
+/** The moment the gardener is in, with what it holds. */
+export type Dive = { momentId: string; line: string; season?: string; guidance?: string; links: string[] }
 
 /** The band's one line and its taps, for one (day, phase). */
 export type Band = { day: string; phase: string; line: string; taps: Tap[]; /** Later's key for a proposal band; absent means `${day} ${phase}`. */ laterKey?: string }
@@ -26,6 +31,11 @@ declare module 'claude-code' {
     zenborg: {
       band: Band | null
       later: string | null
+      dive: Dive | null
+      /** The dive's level on screen: closed, the areas, or one area. */
+      level: { areaId: string | null } | null
+      /** The moment id whose dive the gardener folded away; `/dive` unfolds it. */
+      folded: string | null
       /** The study signal: oliba's topic read into one habit, held for its (day, phase). */
       study: { day: string; phase: string; topic: string; habitId: string } | null
       /** `${day} ${phase} ${topic}` already sent to Haiku this session. */

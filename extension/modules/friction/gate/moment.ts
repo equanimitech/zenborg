@@ -16,6 +16,7 @@
 import { momentVerdict } from "../../domain";
 import { storage } from "wxt/storage";
 import { momentFriction } from "../policy/store";
+import { dwellTodayFor } from "./decide";
 import { reaskDue } from "./state";
 
 /** When the moment gate last fired for each host. */
@@ -36,7 +37,7 @@ export const MOMENT_GATE_RULE_ID = "moment-friction";
 
 export interface MomentGateVerdict {
   readonly fire: boolean;
-  readonly dwellMs: number;
+  readonly dwellMs: number | null;
   readonly ruleId: string;
   readonly prompt: string;
 }
@@ -72,7 +73,7 @@ export async function evaluateMomentGate(
   await momentGateFiredAt.setValue(live);
   return {
     fire: true,
-    dwellMs: 0,
+    dwellMs: await dwellTodayFor([domain], now),
     ruleId: MOMENT_GATE_RULE_ID,
     prompt: "This is outside what the moment you're in is about. Still what you came for?",
   };

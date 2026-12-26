@@ -1,23 +1,30 @@
 /**
  * Intention gate — the pure half.
  *
- * A gate on a host can offer to START the moment planted for it today: the
+ * A gate on a host can offer to START the moment planted for it today, or to
+ * PLANT and start the habit linked to it when none is: the
  * person names the intention, picks how long, passes a breath, and the active
  * moment switches for that long (through the writer; see relay/client.ts). At
  * the end, a quiet line on the page asks what it gave.
  *
  * Nothing here starts on a visit. The offer rides a gate that already fired,
- * and only when a moment for this host is planted today and is not already
- * the one in force. No planted moment, no offer: the gate is what it was.
+ * or shows once per arrival as a quiet note in the page's corner; either way a
+ * click starts it. A host with no habit or moment of its own offers nothing,
+ * and neither does one whose moment is already in force.
  */
 
 import { createDomain } from "../../domain";
-import type { TodayMoment } from "../../relay/client";
+import type { SiteHabit } from "../policy/store";
+import type { TodayBoard, TodayMoment } from "../../relay/client";
 
 /** What the gate offers to start. */
 export interface StartOffer {
-  readonly momentId: string;
+  /** The moment on today's board, or the habit to plant first: exactly one. */
+  readonly momentId?: string;
+  readonly habitId?: string;
   readonly name: string;
+  /** What it holds, a line each: who and where, then the season's intention. */
+  readonly context: readonly string[];
   /** Picker choices in minutes; the first is the default. */
   readonly minutes: readonly number[];
 }
@@ -64,14 +71,66 @@ const onHost = (host: string, ref: string) => {
  * already today's, in order.
  */
 export function gateMomentFor(host: string, board: readonly TodayMoment[]): StartOffer | null {
-  const open = board.filter((m) => !m.active);
-  const label = siteLabel(host);
-  const hit =
-    open.find((m) => (m.hosts ?? []).some((ref) => onHost(host, ref))) ??
-    open.find((m) => [m.habitName, m.name].some((n) => typeof n === "string" && squash(n) === label));
+  const hit = matching(host, board.filter((m) => !m.active))[0];
   if (!hit) return null;
-  return { momentId: hit.id, name: hit.name, minutes: minuteChoices(hit.durationMin) };
+  return {
+    momentId: hit.id,
+    name: hit.name,
+    context: contextOf(hit),
+    minutes: minuteChoices(hit.durationMin),
+  };
 }
+
+type Matchable = {
+  readonly name: string;
+  readonly habitName?: string | null;
+  readonly hosts?: readonly string[];
+};
+
+/** Those of `items` a host is for: by a linked host first, then by name. */
+function matching<T extends Matchable>(host: string, items: readonly T[]): readonly T[] {
+  const label = siteLabel(host);
+  const linked = items.filter((m) => (m.hosts ?? []).some((ref) => onHost(host, ref)));
+  const named = items.filter((m) =>
+    [m.habitName, m.name].some((n) => typeof n === "string" && squash(n) === label)
+  );
+  return [...linked, ...named.filter((m) => !linked.includes(m))];
+}
+
+const listed = (names: readonly string[]) =>
+  names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+
+function contextOf(m: Pick<TodayMoment, "people" | "places" | "season">): readonly string[] {
+  const company = [
+    m.people?.length ? `with ${listed(m.people)}` : "",
+    m.places?.length ? `at ${listed(m.places)}` : "",
+  ].filter((s) => s !== "");
+  const season = m.season?.trim().split("\n")[0] ?? "";
+  return [company.join(" · "), season].filter((s) => s !== "");
+}
+
+/**
+ * What `host` offers: the moment planted for it today, else the habit it is
+ * linked to, to plant and start. Null while the host's own moment is in force.
+ */
+export function offerFor(host: string, board: Pick<TodayBoard, "moments" | "habits">): StartOffer | null {
+  if (matching(host, board.moments.filter((m) => m.active)).length > 0) return null;
+  const planted = gateMomentFor(host, board.moments);
+  if (planted !== null) return planted;
+  const active = board.moments.find((m) => m.active)?.habitId;
+  const habit = matching(host, board.habits)[0];
+  if (habit === undefined || habit.id === active) return null;
+  return {
+    habitId: habit.id,
+    name: habit.name,
+    context: contextOf(habit),
+    minutes: minuteChoices(habit.durationMin),
+  };
+}
+
+/** Is any habit this host's? Local, so an ordinary page load asks the native host nothing. */
+export const isLinked = (host: string, habits: readonly SiteHabit[]): boolean =>
+  matching(host, habits).length > 0;
 
 /** The moment's own duration first, then the short list. */
 export function minuteChoices(durationMin: number | null | undefined): readonly number[] {
@@ -96,15 +155,22 @@ export function reflectionDue(session: GateSession | null, domain: string, now: 
 /** A start request from the page, reduced to well-formed scalars, or null. */
 export function readStartRequest(
   msg: unknown
-): { momentId: string; minutes: number; intention: string } | null {
+): { momentId?: string; habitId?: string; minutes: number; intention: string } | null {
   if (typeof msg !== "object" || msg === null) return null;
   const m = msg as Record<string, unknown>;
   if (m.type !== "kairos-gate-start") return null;
-  const { momentId, minutes, intention } = m;
-  if (typeof momentId !== "string" || momentId === "" || momentId.length > 128) return null;
+  const { minutes, intention } = m;
+  const id = (v: unknown) => (typeof v === "string" && v !== "" && v.length <= 128 ? v : undefined);
+  const momentId = id(m.momentId);
+  const habitId = id(m.habitId);
+  if ((momentId === undefined) === (habitId === undefined)) return null;
   if (typeof minutes !== "number" || !Number.isInteger(minutes) || minutes < 1 || minutes > MAX_MINUTES) return null;
   if (typeof intention !== "string" || intention.trim() === "" || intention.length > MAX_TEXT) return null;
-  return { momentId, minutes, intention: intention.trim() };
+  return {
+    ...(momentId !== undefined ? { momentId } : { habitId }),
+    minutes,
+    intention: intention.trim(),
+  };
 }
 
 /** The reflection from the page: text, or null for a skip. `undefined` = not this message. */
