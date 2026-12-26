@@ -59,6 +59,11 @@ gates stay in the top frame.
 shopping, game) self-select by DOM shape on any observed domain. Site adapters in
 `adapters.ts` exist only where generic detection fails, and they are data.
 
+**Offers:** arriving at a site some habit is for (`Habit.link`, else the habit's name matching the
+site's) shows a corner note, once per visit, to start today's moment or plant the habit and start it. The page load matches a
+cached name + hosts list (`siteHabits`); plant and start go through the native host to
+`zenborg-mcp plant-moment`. A gate on the same host carries the same offer.
+
 **Friction primitives: fences, gates, transforms.** zenborg (via MCP)
 declares what is fenced; the extension decides when it fires. The fence state is
 pushed over native messaging and cached in `chrome.storage.local`, so actuation

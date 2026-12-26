@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { gatePrompt, holdSeconds } from "./overlay";
+import { dwellLine, gatePrompt, holdSeconds } from "./overlay";
 
 describe("gatePrompt", () => {
   it("uses the author's words for an intention gate", () => {
@@ -18,6 +18,15 @@ describe("gatePrompt", () => {
   it("counts breaths in the singular when there is one", () => {
     expect(gatePrompt({ type: "breath", cycles: 1 })).toBe("One breath.");
     expect(gatePrompt({ type: "breath", cycles: 3 })).toBe("3 breaths.");
+  });
+});
+
+describe("dwellLine", () => {
+  it("says nothing when the count is small or unknown", () => {
+    expect(dwellLine(null)).toBeNull();
+    expect(dwellLine(0)).toBeNull();
+    expect(dwellLine(299_000)).toBeNull();
+    expect(dwellLine(25.9 * 60_000)).toBe("about 25 minutes here today");
   });
 });
 

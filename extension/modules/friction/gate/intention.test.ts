@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 import type { TodayMoment } from "../../relay/client";
 import {
   gateMomentFor,
+  isLinked,
   minuteChoices,
+  offerFor,
   readReflectRequest,
   readStartRequest,
   reflectionDue,
@@ -53,6 +55,35 @@ describe("gateMomentFor", () => {
   });
 });
 
+describe("offerFor", () => {
+  const chess = { id: "ch", name: "Chess", hosts: ["www.chess.com"], season: "one game well" };
+  const board = (moments: TodayMoment[], habits = [chess]) => ({ moments, habits });
+
+  it("offers to plant the linked habit when nothing for the site is planted", () => {
+    expect(offerFor("chess.com", board([]))).toMatchObject({ habitId: "ch", context: ["one game well"] });
+    expect(offerFor("chess.com", board([]))?.momentId).toBeUndefined();
+  });
+
+  it("prefers the planted moment, with who and where", () => {
+    const m = moment({ id: "m", name: "Blitz", habitName: "Chess", people: ["Ada", "Cal"], places: ["Avalon"] });
+    const offer = offerFor("chess.com", board([m]));
+    expect(offer?.momentId).toBe("m");
+    expect(offer?.habitId).toBeUndefined();
+    expect(offer?.context).toEqual(["with Ada and Cal · at Avalon"]);
+  });
+
+  it("offers nothing while the site's own moment is in force, by name or by habit", () => {
+    expect(offerFor("chess.com", board([moment({ name: "Chess", active: true })]))).toBeNull();
+    expect(offerFor("chess.com", board([moment({ name: "Blitz", habitId: "ch", active: true })]))).toBeNull();
+  });
+
+  it("offers nothing on a site no habit is for", () => {
+    expect(offerFor("example.com", board([]))).toBeNull();
+    expect(isLinked("example.com", [chess])).toBe(false);
+    expect(isLinked("chess.com", [chess])).toBe(true);
+  });
+});
+
 describe("minuteChoices", () => {
   it("defaults to the moment's own duration", () => {
     expect(minuteChoices(45)).toEqual([45, 15, 30, 60]);
@@ -82,6 +113,9 @@ describe("reflectionDue", () => {
 
 describe("page requests", () => {
   it("accepts a well-formed start and refuses the rest", () => {
+    const plant = { type: "kairos-gate-start", habitId: "ch", minutes: 15, intention: "one game" };
+    expect(readStartRequest(plant)).toEqual({ habitId: "ch", minutes: 15, intention: "one game" });
+    expect(readStartRequest({ ...plant, momentId: "yt" })).toBeNull(); // exactly one
     const ok = { type: "kairos-gate-start", momentId: "yt", minutes: 15, intention: " one talk " };
     expect(readStartRequest(ok)).toEqual({ momentId: "yt", minutes: 15, intention: "one talk" });
     expect(readStartRequest({ ...ok, minutes: 0 })).toBeNull();

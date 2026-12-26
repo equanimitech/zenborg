@@ -55,6 +55,10 @@ test("a stale active moment is stated, never proposed", () => {
     join(vault, "moments.json"),
     JSON.stringify({ m1: { id: "m1", name: "write spec", day: wakingDayKey(), phase: "OTHER" } }),
   );
+  const pointer = (at) => writeFileSync(join(vault, "activeMoment.json"), JSON.stringify({ momentId: "m1", at }));
+  pointer(new Date().toISOString());
+  assert.match(run(vault), /: active "write spec"/, "set since this phase began: meant, not stale");
+  pointer("2000-01-01T00:00:00.000Z");
   const out = run(vault);
   assert.match(out, /stale active "write spec"/);
   assert.doesNotMatch(out, /Propose|set_active_moment/);

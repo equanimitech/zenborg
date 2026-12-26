@@ -652,11 +652,22 @@ defineTool(server, {
       .describe(
         "Default duration in minutes for moments spawned from this habit.",
       ),
+    link: z
+      .string()
+      .optional()
+      .describe(
+        "The site this habit happens on, e.g. https://www.chess.com. The browser offers to plant and start the habit there.",
+      ),
   },
   concise: (p) => conciseHabit((p as any).created),
   handler: async (params) => {
     const nameError = validateOneToThreeWords(params.name, "Habit");
     if (nameError) return err(nameError);
+
+    if (params.link?.trim()) {
+      const linkError = validateRefs([params.link]);
+      if (linkError) return err(linkError);
+    }
 
     const areas = readCollection(VAULT_ROOT, "areas");
     const areaCheck = requireActiveArea(areas, params.areaId);
@@ -720,6 +731,7 @@ defineTool(server, {
       ...(params.durationMin && params.durationMin > 0
         ? { durationMin: params.durationMin }
         : {}),
+      ...(params.link?.trim() ? { link: params.link.trim() } : {}),
       createdAt: now,
       updatedAt: now,
     };
@@ -760,6 +772,13 @@ defineTool(server, {
       .nullable()
       .optional()
       .describe("Default duration in minutes; null to clear."),
+    link: z
+      .string()
+      .nullable()
+      .optional()
+      .describe(
+        "The site this habit happens on, e.g. https://www.chess.com. The browser offers to plant and start the habit there; null to clear.",
+      ),
     archived: z
       .boolean()
       .optional()
@@ -794,6 +813,11 @@ defineTool(server, {
         return err("Variants cannot nest — parent is already a variant.");
       if (updates.parentHabitId === id)
         return err("A habit cannot be its own parent.");
+    }
+
+    if (updates.link?.trim()) {
+      const linkError = validateRefs([updates.link]);
+      if (linkError) return err(linkError);
     }
 
     const nextName =
@@ -853,6 +877,10 @@ defineTool(server, {
       } else if (updates.durationMin && updates.durationMin > 0) {
         next.durationMin = updates.durationMin;
       }
+    }
+    if (updates.link !== undefined) {
+      if (updates.link?.trim()) next.link = updates.link.trim();
+      else delete next.link;
     }
     if ("aliases" in updates) {
       const list = updates.aliases === null ? [] : updates.aliases;

@@ -26,7 +26,8 @@ import { armFeedSense } from "@/modules/sensors/senses/feed";
 import { armGameSense } from "@/modules/sensors/senses/game";
 import { armShoppingSense } from "@/modules/sensors/senses/shopping";
 import { armVideoSense } from "@/modules/sensors/senses/video";
-import { armClickGate, armDwellGate, armVideoStartGate } from "@/modules/friction/gate/arm";
+import type { StartOffer } from "@/modules/friction/gate/intention";
+import { armClickGate, armOffer, armDwellGate, armVideoStartGate } from "@/modules/friction/gate/arm";
 import type { ClickGate } from "@/modules/friction/gate/click";
 
 /** The arm reply's click gates, reduced to well-formed entries. */
@@ -52,6 +53,7 @@ export default defineContentScript({
     let observed = false;
     let deep = false;
     let gated = false;
+    let offer: StartOffer | null = null;
     let clickGates: readonly ClickGate[] = [];
     let videoStartGates: readonly string[] = [];
     try {
@@ -61,7 +63,9 @@ export default defineContentScript({
       const reply = (answer ?? {}) as Record<string, unknown>;
       observed = reply.observed === true;
       deep = reply.deep === true;
-      gated = reply.gate !== null && reply.gate !== undefined;
+      // A linked host polls too: that poll is what asks what a started moment gave.
+      gated = (reply.gate !== null && reply.gate !== undefined) || reply.linked === true;
+      offer = (reply.offer ?? null) as StartOffer | null;
       clickGates = readClickGates(reply.clickGates);
       videoStartGates = Array.isArray(reply.videoStartGates)
         ? reply.videoStartGates.filter((id): id is string => typeof id === "string")
@@ -79,6 +83,9 @@ export default defineContentScript({
       }
       armClickGate(clickGates);
       armVideoStartGate(videoStartGates);
+      if (offer !== null) {
+        void armOffer(offer);
+      }
     }
 
     if (!observed) {

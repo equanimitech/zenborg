@@ -10,7 +10,7 @@ vi.mock("wxt/storage", () => ({
   },
 }));
 // 10 attended minutes today on example.com, one bout.
-vi.mock("@/modules/relay/client", () => ({ queryEvents: async () => [] }));
+vi.mock("@/modules/relay/client", () => ({ queryAllEvents: async () => [] }));
 vi.mock("../../domain", async (orig) => ({
   ...(await orig<object>()),
   bouts: () => [{ byDomain: new Map([["example.com", 3_600_000]]) }],

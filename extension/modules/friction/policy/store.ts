@@ -73,6 +73,15 @@ export interface AreaInfo {
 /** Areas the user has defined (imported from zenborg). */
 export const areas = storage.defineItem<AreaInfo[]>("local:policy:areas", { fallback: [] });
 
+/** A habit as a page load is matched against it: its name and linked hosts. */
+export interface SiteHabit {
+  readonly name: string;
+  readonly hosts: readonly string[];
+}
+
+/** Every unarchived habit, so an arriving page is matched without a host round trip. */
+export const siteHabits = storage.defineItem<SiteHabit[]>("local:policy:siteHabits", { fallback: [] });
+
 /** Domain (or domain/path) → areaId. */
 export const areaMap = storage.defineItem<Record<string, string>>("local:policy:areaMap", {
   fallback: {},
@@ -97,6 +106,7 @@ export async function replacePolicy(policy: {
   readonly areas?: readonly AreaInfo[];
   readonly areaMap?: Readonly<Record<string, string>>;
   readonly momentFriction?: MomentFriction | null;
+  readonly siteHabits?: readonly SiteHabit[];
 }): Promise<void> {
   // Replaced wholesale including the empty case: a transform that no longer has
   // a rule must stop hiding things. A stale mirror that keeps part of a page
@@ -109,6 +119,9 @@ export async function replacePolicy(policy: {
   // un-assigned there must stop being blocked.
   if (policy.areas !== undefined) {
     await areas.setValue([...policy.areas]);
+  }
+  if (policy.siteHabits !== undefined) {
+    await siteHabits.setValue([...policy.siteHabits]);
   }
   if (policy.areaMap !== undefined) {
     await areaMap.setValue({ ...policy.areaMap });

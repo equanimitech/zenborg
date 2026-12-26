@@ -15,6 +15,7 @@ import {
   staleReason,
   wakingDayKey,
 } from "../domain/attention/ActiveMoment.ts";
+import { leftByPhase } from "./garden.ts";
 import { parisDay, spendLine } from "./spend-line.ts";
 import { refreshSpendInBackground } from "./spend-refresh.ts";
 
@@ -105,7 +106,7 @@ async function main(): Promise<void> {
   await drainStdin();
 
   // The pointer in force: a timed switch past its `until` reads as its return.
-  const activeMoment: { momentId?: string; at?: string } =
+  const activeMoment: { momentId?: string; at?: string; until?: string } =
     resolvePointer(
       readJSON(join(VAULT, "activeMoment.json")) as {
         momentId: string;
@@ -150,14 +151,11 @@ async function main(): Promise<void> {
       const areaLabel = area
         ? ` (${area.emoji ?? ""} ${area.name})`.trim()
         : "";
-      const phaseChanged = active.phase && active.phase !== phase!.phase;
-      const stale = ago > 120;
-
-      if (phaseChanged || stale) {
-        const why = phaseChanged
-          ? `phase changed (was ${active.phase}, now ${phase!.label})`
-          : `set ${ago}m ago`;
-        say(`stale active "${active.name}"${areaLabel}: ${why}.`);
+      if (leftByPhase(activeMoment, active.phase, phase!, new Date())) {
+        say(
+          `stale active "${active.name}"${areaLabel}: ` +
+            `phase changed (was ${active.phase}, now ${phase!.label}).`,
+        );
       } else {
         say(
           `active "${active.name}"${areaLabel}, ` +

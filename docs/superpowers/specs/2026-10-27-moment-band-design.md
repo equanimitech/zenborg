@@ -6,6 +6,8 @@ source: conversation 2026-10-27; mod candidate #6 in equanimitech/.claude/attent
 
 # Moment band
 
+> Superseded in part 2026-12-26: the band is now a dive. The 120-minute staleness and the timed switch are gone; a moment holds until the gardener surfaces, switches, or the phase turns. See `plugin/README.md`.
+
 **Bet:** The stale-moment prompt that `moment-awareness.mts` writes for Claude at every session start becomes a one-line band above the prompt with the phase's moments as taps. A daily Ask becomes a Press.
 
 **Why:** A recurring conversational command is a missing button (torchbearer, *Glance, Press, Ask*). Today the gardener is asked, in prose, through Claude, every session: "stale active film, propose picking a Morning moment". Picking means a sentence and an MCP round trip for a choice that is one of three names.

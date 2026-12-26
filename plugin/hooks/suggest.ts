@@ -6,7 +6,7 @@
  */
 import type { BoardView } from "../types";
 import { addDays } from "./board.ts";
-import { LOOKBACK_DAYS, labelOf, mostPlanted, offerable, type Cycle, type Habit, type Vault } from "./garden.ts";
+import { LOOKBACK_DAYS, labelOf, mostPlanted, offerable, runningCycle, type Cycle, type Habit, type Vault } from "./garden.ts";
 
 const HALF_LIFE_DAYS = 21;
 const SAME_WEEKDAY = 4;
@@ -82,9 +82,7 @@ const median = (xs: number[]) => {
   return s.length % 2 ? (s[mid] as number) : ((s[mid - 1] as number) + (s[mid] as number)) / 2;
 };
 
-/** The cycle whose dates contain `today`, if any. */
-export const runningCycle = (v: Vault, today: string): Cycle | undefined =>
-  Object.values(v.cycles).find((c) => c.startDate.slice(0, 10) <= today && today <= c.endDate.slice(0, 10));
+export { runningCycle };
 
 /**
  * The running cycle's area intentions gone quiet. `matches` maps an area id to

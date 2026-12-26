@@ -15,7 +15,7 @@
  * pitch's no-gos). No statistics library: n per arm and the days they span.
  */
 import type { ActivityEvent } from "../attention/browser/activity";
-import { BOUT_GAP_MS, bouts, runs } from "../attention/browser/bouts";
+import { bouts, PLAYING_CAP_MS, runs } from "../attention/browser/bouts";
 import { createDomain } from "../attention/browser/value-objects";
 import { hostOf, localDay, mean, round1 } from "../attention/siteMinutes";
 
@@ -64,14 +64,22 @@ export function decisionPointsOf(
 
 const MARK = "window_mark";
 
+/** Does the silence before `next` stay inside one bout? */
+function spansGap(
+  before: readonly ActivityEvent[],
+  next: ActivityEvent,
+): boolean {
+  const last = bouts([...before, next]).at(-1);
+  return last !== undefined && last.startTs < next.ts && last.endTs === next.ts;
+}
+
 /**
  * Attended ms on `host` before `t`, exactly as `bouts()` counts the full stream.
  *
  * `bouts()` credits the gap after an event to the domain in flight, unless the
- * gap ends the bout (over `BOUT_GAP_MS`), in which case it credits nothing.
- * Cutting the stream at `t` and adding a domain-less mark there credits the
- * straddling gap up to `t`, which is right only when the full gap is credited
- * at all, so the mark goes in only then.
+ * gap ends the bout, in which case it credits nothing. Cutting the stream at `t`
+ * and adding a domain-less mark there credits the straddling gap up to `t`, which
+ * is right only when the full gap is credited at all, so the mark goes in only then.
  */
 function attendedBefore(
   sorted: readonly ActivityEvent[],
@@ -82,7 +90,7 @@ function attendedBefore(
   const prev = before[before.length - 1];
   const next = sorted.find((e) => e.ts >= t);
   const mark: ActivityEvent[] =
-    prev && next && next.ts - prev.ts <= BOUT_GAP_MS
+    prev && next && spansGap(before, next)
       ? [
           {
             id: MARK,
@@ -126,7 +134,7 @@ export function settleBrowserPoint(
   // ponytail: a 24h lookback rebuilds the walk's state at the window start
   // (domain in flight, focus). Widen it if a focus state ever outlives a day.
   const slice = events.filter(
-    (e) => e.ts >= point.ts - LOOKBACK_MS && e.ts < end + BOUT_GAP_MS,
+    (e) => e.ts >= point.ts - LOOKBACK_MS && e.ts < end + PLAYING_CAP_MS,
   );
   const ms =
     attendedBefore(slice, end, host) - attendedBefore(slice, point.ts, host);

@@ -19,7 +19,9 @@
  *                           chrome.idle reports idle, does not accumulate —
  *                           except idle while focused on a playing (audible or video) domain
  *   3. 30m segment cap    — a single gap contributes at most SEGMENT_CAP_MS,
- *                           so a tab left open overnight cannot invent dwell
+ *                           so a tab left open overnight cannot invent dwell;
+ *                           3h while the domain in flight is playing, since a
+ *                           film watched without touching anything is silent
  *   4. dedup by event id  — the relay can deliver a batch twice; ids are stable
  *
  * Pure. No I/O, no clock — callers pass events in and the domain classifier
@@ -35,6 +37,9 @@ export const BOUT_GAP_MS = 30 * 60 * 1000;
 
 /** Maximum dwell attributable to one gap between events. */
 export const SEGMENT_CAP_MS = 30 * 60 * 1000;
+
+/** The cap while the domain in flight is playing: the same 3h as the desktop's held-idle rule. */
+export const PLAYING_CAP_MS = 3 * 60 * 60 * 1000;
 
 /** One continuous span of attention, possibly spanning several domains. */
 export interface Bout {
@@ -243,8 +248,15 @@ export function bouts(events: readonly ActivityEvent[]): readonly Bout[] {
   for (const event of ordered) {
     const kind = canonicalKind(event.kind);
 
+    // A film watched without touching anything is silent too, so a playing
+    // domain in flight gets a longer timeout before the silence means absence.
+    const playing: boolean =
+      draft !== null &&
+      current !== null &&
+      (draft.audibleDomains.has(current) || draft.videoDomains.has(current));
+
     // Close the bout when the stream goes quiet for longer than the timeout.
-    if (draft !== null && event.ts - draft.endTs > BOUT_GAP_MS) {
+    if (draft !== null && event.ts - draft.endTs > (playing ? PLAYING_CAP_MS : BOUT_GAP_MS)) {
       out.push(seal(draft));
       draft = null;
       current = null;
@@ -253,10 +265,10 @@ export function bouts(events: readonly ActivityEvent[]): readonly Bout[] {
     // Credit the elapsed gap to whatever was in flight.
     // Foreground + attending → dwellMs. Background but audible → audibleDwellMs.
     if (draft !== null && current !== null) {
-      const elapsed = Math.min(event.ts - draft.endTs, SEGMENT_CAP_MS);
+      const elapsed = Math.min(event.ts - draft.endTs, playing ? PLAYING_CAP_MS : SEGMENT_CAP_MS);
       if (elapsed > 0) {
         // Idle still counts when focused and the domain is playing (audible or video).
-        if (focused && (!idle || draft.audibleDomains.has(current) || draft.videoDomains.has(current))) {
+        if (focused && (!idle || playing)) {
           draft.dwellMs += elapsed;
           draft.byDomain.set(current, (draft.byDomain.get(current) ?? 0) + elapsed);
           if (draft.runDomain === current) {
@@ -387,20 +399,22 @@ export function runs(
 
     if (current !== null) {
       const gap = event.ts - prevTs;
-      if (focused && (!idle || audibleDomains.has(current) || videoDomains.has(current))) {
-        const elapsed = Math.min(gap, SEGMENT_CAP_MS);
+      const playing = audibleDomains.has(current) || videoDomains.has(current);
+      const cap = playing && gap <= PLAYING_CAP_MS ? PLAYING_CAP_MS : SEGMENT_CAP_MS;
+      if (focused && (!idle || playing)) {
+        const elapsed = Math.min(gap, cap);
         if (elapsed > 0) {
           dwellMs += elapsed;
           endTs = prevTs + elapsed;
         }
       } else if (audibleDomains.has(current)) {
-        const elapsed = Math.min(gap, SEGMENT_CAP_MS);
+        const elapsed = Math.min(gap, cap);
         if (elapsed > 0) {
           audibleDwellMs += elapsed;
           endTs = prevTs + elapsed;
         }
       }
-      if (gap > gapMs) {
+      if (gap > (playing ? Math.max(gapMs, PLAYING_CAP_MS) : gapMs)) {
         flush();
         current = null;
         dwellMs = 0;

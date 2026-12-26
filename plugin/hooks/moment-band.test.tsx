@@ -81,12 +81,13 @@ const staleWithThree = () => ({
     b: { id: 'b', name: 'tea', day: TODAY, phase: 'MORNING', emoji: '🥐', order: 2 },
     c: { id: 'c', name: 'walk', day: TODAY, phase: 'MORNING', emoji: '🟰', order: 3 },
   },
-  'activeMoment.json': { momentId: 'n', at: new Date(NOW - 60_000).toISOString() },
+  // Set before the morning began at 7.
+  'activeMoment.json': { momentId: 'n', at: new Date(NOW - 3 * 3_600_000).toISOString() },
 })
 
-test('a stale moment: status line, band with three taps; a tap tends it and the band leaves', async ($, on) => {
+test('a stale moment: status line, band with Still and three taps; a tap tends it, untimed, and opens the dive', async ($, on) => {
   const files = staleWithThree()
-  // tea carries its own length: it wins over the band's 120-minute horizon.
+  // tea carries its own length; a dive still sets no timer.
   files['moments.json'].b = { ...files['moments.json'].b, durationMin: 45 } as never
   const { calls, statuses } = garden(on, files)
   await $.turn.start({ text: 'hi', turnId: 't1' })
@@ -95,16 +96,18 @@ test('a stale moment: status line, band with three taps; a tap tends it and the 
 
   const ui = await $.ui.mount(BAND)
   expect(await ui.find({ type: 'Text', text: '≋ film is from the afternoon' })).toBeDefined()
-  expect((await ui.find({ key: 'tap-1' }))?.props.label).toBe('🥐 tea')
-  for (const key of ['tap-0', 'tap-1', 'tap-2', 'later']) {
+  expect((await ui.find({ key: 'tap-0' }))?.props.label).toBe('Still film')
+  expect((await ui.find({ key: 'tap-2' }))?.props.label).toBe('🥐 tea')
+  for (const key of ['tap-0', 'tap-1', 'tap-2', 'tap-3', 'later']) {
     expect((await ui.find({ key }))?.props.autoFocus).toBeUndefined()
     expect((await ui.find({ key }))?.props.variant).toBeUndefined()
   }
 
-  await ui.press({ key: 'tap-1' })
-  expect(calls).toEqual([{ tool: 'mcp__zenborg__set_active_moment', input: { momentIdOrName: 'b', minutes: 45 } }])
+  await ui.press({ key: 'tap-2' })
+  expect(calls).toEqual([{ tool: 'mcp__zenborg__set_active_moment', input: { momentIdOrName: 'b' } }])
   expect(await ui.find({ key: 'tap-0' })).toBeUndefined()
-  expect(await tailOf($)).toBe('≋ 🥐 tea · 45m left')
+  expect(await tailOf($)).toBe('≋ 🥐 tea')
+  expect(await ui.find({ key: 'surface' })).toBeDefined()
   await ui.unmount()
 })
 
@@ -119,7 +122,7 @@ test('nothing planted: a habit tap plants it today in this phase, then tends it'
   await ui.press({ key: 'tap-0' })
   expect(calls).toEqual([
     { tool: 'mcp__zenborg__add_moment', input: { habitId: 'h1', day: TODAY, phase: 'MORNING' } },
-    { tool: 'mcp__zenborg__set_active_moment', input: { momentIdOrName: 'new1', minutes: 120 } },
+    { tool: 'mcp__zenborg__set_active_moment', input: { momentIdOrName: 'new1' } },
   ])
   await ui.unmount()
 })
@@ -140,12 +143,12 @@ test('typing filters habits across phases; submit plants the first match', async
   expect(await ui.find({ key: 'tap-2' })).toBeUndefined()
   expect(await ui.find({ key: 'later' })).toBeDefined()
   await ui.input({ key: 'search', text: 'zzz', kind: 'change' })
-  expect(await ui.find({ type: 'Text', text: 'no habit matches' })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: 'nothing matches' })).toBeDefined()
   await ui.input({ key: 'search', text: 'cafe', kind: 'change' })
   await ui.input({ key: 'search', text: 'cafe' })
   expect(calls).toEqual([
     { tool: 'mcp__zenborg__add_moment', input: { habitId: 'h1', day: TODAY, phase: 'MORNING' } },
-    { tool: 'mcp__zenborg__set_active_moment', input: { momentIdOrName: 'new1', minutes: 120 } },
+    { tool: 'mcp__zenborg__set_active_moment', input: { momentIdOrName: 'new1' } },
   ])
   await ui.unmount()
 })
@@ -167,7 +170,7 @@ test('a failing write toasts once and leaves the band as it was', async ($, on) 
   const ui = await $.ui.mount(BAND)
   await ui.press({ key: 'tap-0' })
   expect(toasts).toEqual(['zenborg: not saved (set_active_moment failed: Error: no)'])
-  expect((await ui.find({ key: 'tap-0' }))?.props.label).toBe('🧘 sit')
+  expect((await ui.find({ key: 'tap-0' }))?.props.label).toBe('Still film')
   await ui.unmount()
 })
 
@@ -180,15 +183,55 @@ test('no zenborg MCP server: status line only, the drawing goes to the engine', 
   await ui.unmount()
 })
 
-test('a fresh moment: no band', async ($, on) => {
-  garden(on, {
-    ...base(),
-    'moments.json': { n: { id: 'n', name: 'film', day: TODAY, phase: 'MORNING', areaId: 'fun' } },
-    'activeMoment.json': { momentId: 'n', at: new Date(NOW - 60_000).toISOString() },
-  })
+const inside = () => ({
+  ...base(),
+  'cycles.json': { c: { id: 'c', startDate: '2026-10-01', endDate: '2026-12-01', areaIntentions: { fun: 'slow evenings' } } },
+  'people.json': { p: { key: 'ada', name: 'Ada' } },
+  'habits.json': { h: { id: 'h', name: 'sing', areaId: 'fun', guidance: 'breathe low' } },
+  'moments.json': { n: { id: 'n', name: 'film', day: TODAY, phase: 'MORNING', areaId: 'fun', habitId: 'h', personIds: ['ada'] } },
+  'activeMoment.json': { momentId: 'n', at: new Date(NOW - 60_000).toISOString() },
+})
+
+test('in a moment: what it holds; Fold hides it and /dive brings it back; Surface releases it', async ($, on) => {
+  const files: Record<string, unknown> = inside()
+  const { calls } = garden(on, files)
   await $.turn.start({ text: 'hi', turnId: 't1' })
   const ui = await $.ui.mount(BAND)
+  expect(await ui.find({ type: 'Text', text: '≋ 🍿 film · with Ada' })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: 'season: slow evenings' })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: 'breathe low' })).toBeDefined()
+
+  await ui.press({ key: 'fold' })
   expect((await ui.find({ type: 'Text', text: /engine/ }))?.text).toBe('engine')
+  await $.command.run({ command: 'dive', args: '' } as never)
+  expect(await ui.find({ key: 'surface' })).toBeDefined()
+
+  await ui.press({ key: 'surface' })
+  expect(calls).toEqual([{ tool: 'mcp__zenborg__set_active_moment', input: { momentIdOrName: null } }])
+  await ui.unmount()
+})
+
+test('Switch dives area, then habit, then moment; Back climbs', async ($, on) => {
+  const files: Record<string, unknown> = inside()
+  files['habits.json'] = { ...(files['habits.json'] as object), g: { id: 'g', name: 'guitar', areaId: 'fun' } }
+  const { calls } = garden(on, files)
+  await $.turn.start({ text: 'hi', turnId: 't1' })
+  const ui = await $.ui.mount(BAND)
+  await ui.press({ key: 'switch' })
+  expect(await ui.find({ type: 'Text', text: '≋ Dive into' })).toBeDefined()
+  await ui.press({ key: 'tap-0' })
+  expect(await ui.find({ type: 'Text', text: '≋ 🍿 Leisure' })).toBeDefined()
+  expect(calls).toEqual([]) // walking the levels writes nothing
+  expect((await ui.find({ key: 'tap-1' }))?.props.label).toBe('+ 🍿 guitar')
+  await ui.press({ key: 'back' })
+  expect(await ui.find({ type: 'Text', text: '≋ Dive into' })).toBeDefined()
+  await ui.press({ key: 'tap-0' })
+  await ui.press({ key: 'tap-1' })
+  expect(calls).toEqual([
+    { tool: 'mcp__zenborg__add_moment', input: { habitId: 'g', day: TODAY, phase: 'MORNING' } },
+    { tool: 'mcp__zenborg__set_active_moment', input: { momentIdOrName: 'new1' } },
+  ])
+  expect(await ui.find({ key: 'surface' })).toBeDefined()
   await ui.unmount()
 })
 
@@ -235,7 +278,7 @@ test('session.start registers /phase and sets the hint tail', async ($, on) => {
   on('command.register', (_, e) => (commands.push(e.name), { value: { command: e.name } }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   await $.session.start({ cwd: '/home/g/work' })
-  expect(commands).toEqual(['phase', 'now'])
+  expect(commands).toEqual(['phase', 'now', 'dive'])
   expect(await tailOf($)).toBe('≋ 🍿 film · from the afternoon')
   expect(statuses).toEqual([])
 })
@@ -247,7 +290,7 @@ test('a label that already starts with the glyph is not prefixed twice', async (
     'activeMoment.json': { momentId: 'n', at: new Date(NOW - 60_000).toISOString() },
   })
   await $.turn.start({ text: 'hi', turnId: 't1' })
-  expect(await tailOf($)).toBe('≋ zenborg · 1m')
+  expect(await tailOf($)).toBe('≋ zenborg')
 })
 
 test('no status leaves the hint as the engine drew it', async ($, on) => {

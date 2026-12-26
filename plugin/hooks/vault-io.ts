@@ -30,17 +30,19 @@ export async function pointerText($: EngineInterface): Promise<string> {
 
 export async function loadVault($: EngineInterface): Promise<Vault> {
   const root = await vaultRoot($)
-  const [active, moments, habits, areas, phases, cycles] = await Promise.all([
+  const [active, moments, habits, areas, phases, cycles, people, places] = await Promise.all([
     readJson($, `${root}/activeMoment.json`, {}),
     readJson($, `${root}/moments.json`, {}),
     readJson($, `${root}/habits.json`, {}),
     readJson($, `${root}/areas.json`, {}),
     readJson($, `${root}/phaseConfigs.json`, {}),
     readJson($, `${root}/cycles.json`, {}),
+    readJson($, `${root}/people.json`, {}),
+    readJson($, `${root}/places.json`, {}),
   ])
   // The pointer in force: a timed switch past its `until` reads as where it returns.
   const inForce = resolvePointer(active as Vault['active'] & { momentId: string; at: string }, await $.clock.now()) ?? {}
-  return { active: inForce, moments, habits, areas, phases, cycles }
+  return { active: inForce, moments, habits, areas, phases, cycles, people, places }
 }
 
 // The zenborg MCP tool by suffix: the server may be registered under another name.

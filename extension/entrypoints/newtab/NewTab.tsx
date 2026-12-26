@@ -163,7 +163,7 @@ export function NewTab() {
   const [areaMap, setAreaMap] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);
   const [activeMoment, setActiveMoment] = useState<ActiveMoment | null>(null);
-  const [board, setBoard] = useState<TodayBoard>({ moments: [], currentPhase: "" });
+  const [board, setBoard] = useState<TodayBoard>({ moments: [], habits: [], currentPhase: "" });
   const [assigningDomain, setAssigningDomain] = useState<string | null>(null);
   const [startFailed, setStartFailed] = useState(false);
 

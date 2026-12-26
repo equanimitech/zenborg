@@ -42,7 +42,7 @@ test("a fresh active moment in another area proposes that area's planted moments
     at(9),
     MINERVA,
   );
-  assert.equal(r.status, "≋ 🍿 film · 30m");
+  assert.equal(r.status, "≋ 🍿 film");
   assert.equal(r.band.line, "≋ In Themia · the intention is film");
   // Only this phase's moment is tended; the standalone afternoon one has no habit and is dropped.
   assert.deepEqual(r.band.taps.map((t) => t.momentId), ["t1"]);

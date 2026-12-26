@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { BOUT_GAP_MS, SEGMENT_CAP_MS, SWITCH_FLOOR_MS, bouts } from "./bouts.js";
+import { BOUT_GAP_MS, PLAYING_CAP_MS, SEGMENT_CAP_MS, SWITCH_FLOOR_MS, bouts } from "./bouts.js";
 import { createActivityEvent, type ActivityEvent } from "./activity.js";
 import { createDomain, toMinutes } from "./value-objects.js";
 
@@ -293,5 +293,21 @@ describe("bouts — idle while playing", () => {
     ]);
     expect(toMinutes(bout.byDomain.get(yt)!)).toBe(10);
     expect(bout.byDomain.has(createDomain("vimeo.com"))).toBe(false);
+  });
+});
+
+describe("a silent film", () => {
+  const film = (endTs: number) => [
+    ev(0, "tab_activated", "youtube.com"),
+    ev(0, "video_started", "youtube.com"),
+    ev(endTs, "video_paused", "youtube.com"),
+  ];
+
+  it("counts past the timeout while playing", () => {
+    expect(bouts(film(45 * MIN))[0].dwellMs).toBe(45 * MIN);
+  });
+
+  it("past the playing cap the silence means absence, as before", () => {
+    expect(bouts(film(PLAYING_CAP_MS + 1)).reduce((s, b) => s + b.dwellMs, 0)).toBe(0);
   });
 });

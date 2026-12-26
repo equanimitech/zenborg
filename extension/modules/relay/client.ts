@@ -87,17 +87,31 @@ export async function queryEvents(
   /** Only these kinds. An older host ignores the filter, so it is applied here too. */
   kinds?: readonly string[]
 ): Promise<readonly ActivityEvent[]> {
+  return (await streamEvents(since, kinds)).events;
+}
+
+/** The same, or null when the host did not answer in full: "unknown", never "nothing". */
+export async function queryAllEvents(since: number): Promise<readonly ActivityEvent[] | null> {
+  const { events, done } = await streamEvents(since);
+  return done ? events : null;
+}
+
+async function streamEvents(
+  since: number,
+  kinds?: readonly string[]
+): Promise<{ readonly events: readonly ActivityEvent[]; readonly done: boolean }> {
   let port: ReturnType<typeof browser.runtime.connectNative>;
   try {
     port = browser.runtime.connectNative(HOST_NAME);
   } catch (e) {
     console.warn("[zenborg relay] connectNative threw:", e);
-    return [];
+    return { events: [], done: false };
   }
 
   return new Promise((resolve) => {
     const collected: ActivityEvent[] = [];
     let settled = false;
+    let done = false;
     const finish = (): void => {
       if (settled) {
         return;
@@ -108,7 +122,7 @@ export async function queryEvents(
       } catch {
         // already gone
       }
-      resolve(collected);
+      resolve({ events: collected, done });
     };
 
     // A host that dies mid-stream yields what arrived, never a hung page.
@@ -127,6 +141,7 @@ export async function queryEvents(
         collected.push(...(kinds ? msg.events.filter((e) => kinds.includes(e.kind)) : msg.events));
       }
       if (msg.done === true) {
+        done = true;
         clearTimeout(timer);
         finish();
       }
@@ -215,15 +230,32 @@ export interface TodayMoment {
   readonly hosts?: readonly string[];
   /** Name of the habit the moment waters, when it waters one. */
   readonly habitName?: string | null;
+  readonly habitId?: string | null;
+  /** Display names of who is there and where; absent from an older host. */
+  readonly people?: readonly string[];
+  readonly places?: readonly string[];
+  /** What the moment's area means this season. */
+  readonly season?: string | null;
+}
+
+/** A habit a site can offer to plant. */
+export interface TodayHabit {
+  readonly id: string;
+  readonly name: string;
+  readonly hosts: readonly string[];
+  readonly durationMin?: number | null;
+  readonly season?: string | null;
 }
 
 export interface TodayBoard {
   readonly moments: readonly TodayMoment[];
+  /** Empty from an older host: nothing is offered for planting. */
+  readonly habits: readonly TodayHabit[];
   readonly currentPhase: string;
 }
 
 export async function queryTodayMoments(): Promise<TodayBoard> {
-  const empty: TodayBoard = { moments: [], currentPhase: "" };
+  const empty: TodayBoard = { moments: [], habits: [], currentPhase: "" };
   let port: ReturnType<typeof browser.runtime.connectNative>;
   try {
     port = browser.runtime.connectNative(HOST_NAME);
@@ -247,11 +279,12 @@ export async function queryTodayMoments(): Promise<TodayBoard> {
       finish(empty);
     });
     port.onMessage.addListener((raw: unknown) => {
-      const msg = raw as { type?: string; moments?: TodayMoment[]; currentPhase?: string };
+      const msg = raw as { type?: string; moments?: TodayMoment[]; habits?: TodayHabit[]; currentPhase?: string };
       if (msg.type === "today_moments") {
         clearTimeout(timer);
         finish({
           moments: Array.isArray(msg.moments) ? msg.moments : [],
+          habits: Array.isArray(msg.habits) ? msg.habits : [],
           currentPhase: typeof msg.currentPhase === "string" ? msg.currentPhase : "",
         });
       }
@@ -266,42 +299,49 @@ export async function queryTodayMoments(): Promise<TodayBoard> {
   });
 }
 
+interface HostReply {
+  readonly type?: string;
+  readonly ok?: boolean;
+  readonly error?: string;
+  readonly momentId?: unknown;
+}
+
 /**
- * One message, one reply of `replyType`: whether the host said `ok`. False on
+ * One message, one reply of `replyType`: the reply when the host said `ok`. Null on
  * a timeout, an unreachable host, or a refusal — the caller fails open.
  */
-function ask(msg: Record<string, unknown>, replyType: string, timeoutMs: number): Promise<boolean> {
+function ask(msg: Record<string, unknown>, replyType: string, timeoutMs: number): Promise<HostReply | null> {
   let port: ReturnType<typeof browser.runtime.connectNative>;
   try {
     port = browser.runtime.connectNative(HOST_NAME);
   } catch {
-    return Promise.resolve(false);
+    return Promise.resolve(null);
   }
   return new Promise((resolve) => {
     let settled = false;
-    const finish = (ok: boolean): void => {
+    const finish = (reply: HostReply | null): void => {
       if (settled) { return; }
       settled = true;
       try { port.disconnect(); } catch { /* already gone */ }
-      resolve(ok);
+      resolve(reply);
     };
-    const timer = setTimeout(() => finish(false), timeoutMs);
+    const timer = setTimeout(() => finish(null), timeoutMs);
     port.onDisconnect.addListener(() => {
       clearTimeout(timer);
-      finish(false);
+      finish(null);
     });
     port.onMessage.addListener((raw: unknown) => {
-      const reply = raw as { type?: string; ok?: boolean; error?: string };
+      const reply = raw as HostReply;
       if (reply.type !== replyType) { return; }
       if (reply.ok !== true) { console.warn(`[zenborg relay] ${replyType} refused:`, reply.error); }
       clearTimeout(timer);
-      finish(reply.ok === true);
+      finish(reply.ok === true ? reply : null);
     });
     try {
       port.postMessage(msg);
     } catch {
       clearTimeout(timer);
-      finish(false);
+      finish(null);
     }
   });
 }
@@ -310,13 +350,19 @@ function ask(msg: Record<string, unknown>, replyType: string, timeoutMs: number)
  * Switch the active moment for `minutes`, then back. The host runs the writer
  * (`zenborg-mcp switch-moment`); the extension never writes the pointer.
  */
-export function switchMoment(momentId: string, minutes: number): Promise<boolean> {
-  return ask({ type: "switch_moment", momentId, minutes }, "moment_switched", 10_000);
+export async function switchMoment(momentId: string, minutes: number): Promise<boolean> {
+  return (await ask({ type: "switch_moment", momentId, minutes }, "moment_switched", 10_000)) !== null;
+}
+
+/** Plant a habit today and switch to it for `minutes`; the new moment's id, or null when refused. */
+export async function plantMoment(habitId: string, minutes: number): Promise<string | null> {
+  const reply = await ask({ type: "plant_moment", habitId, minutes }, "moment_planted", 10_000);
+  return typeof reply?.momentId === "string" ? reply.momentId : null;
 }
 
 /** What the session gave, appended to today's day note by the writer. */
-export function reflectOnMoment(momentId: string, text: string, intention: string): Promise<boolean> {
-  return ask({ type: "reflect", momentId, text, intention }, "reflected", 10_000);
+export async function reflectOnMoment(momentId: string, text: string, intention: string): Promise<boolean> {
+  return (await ask({ type: "reflect", momentId, text, intention }, "reflected", 10_000)) !== null;
 }
 
 /** Connect once, ship the outbox (ack-prune), pull observe + policy. */

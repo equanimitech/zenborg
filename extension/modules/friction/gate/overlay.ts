@@ -15,9 +15,11 @@
 
 import type { GateFriction } from "./decide";
 import type { StartOffer } from "./intention";
+import { dwellMinutes } from "./state";
 
 const HOST_ID = "kairos-gate-host";
 const REFLECT_HOST_ID = "kairos-reflect-host";
+const OFFER_HOST_ID = "kairos-offer-host";
 
 /** The friction on starting a moment from the gate: one paced breath. */
 export const START_FRICTION: GateFriction = { type: "breath", cycles: 1 };
@@ -35,10 +37,11 @@ const BREATH_CYCLE_SECONDS = 10;
 
 export interface GateOptions {
   readonly friction: GateFriction;
-  readonly dwellMinutes: number;
+  /** Attended ms today, or null when it could not be counted. */
+  readonly dwellMs: number | null;
   readonly proceedLabel: string;
   readonly abortLabel: string;
-  /** A moment planted today for this host: offer to start it, timed. */
+  /** This host's moment, or its habit to plant: offer to start it, timed. */
   readonly start?: StartOffer & { readonly onStart: (choice: StartChoice) => void };
 }
 
@@ -47,6 +50,61 @@ function keepKeys(el: HTMLElement): void {
   for (const type of ["keydown", "keyup", "keypress"]) {
     el.addEventListener(type, (e) => e.stopPropagation());
   }
+}
+
+/** Under this the count says nothing worth reading on the way in. */
+const DWELL_LINE_FLOOR_MIN = 5;
+
+/** "about 25 minutes here today"; null when it is too little to say, or unknown. */
+export function dwellLine(dwellMs: number | null): string | null {
+  const minutes = dwellMs === null ? 0 : dwellMinutes(dwellMs);
+  return minutes < DWELL_LINE_FLOOR_MIN ? null : `about ${minutes} minutes here today`;
+}
+
+const offerLine = (offer: StartOffer) =>
+  offer.momentId !== undefined
+    ? `${offer.name} is planted for today. Start it?`
+    : `${offer.name} isn't planted today. Plant it and start?`;
+
+const startLabel = (offer: StartOffer) =>
+  offer.momentId !== undefined ? `Start ${offer.name}` : `Plant and start ${offer.name}`;
+
+/** Who, where and the season's intention, one muted line each. */
+function contextLines(offer: StartOffer): readonly HTMLElement[] {
+  return offer.context.map((text) => {
+    const p = document.createElement("p");
+    p.className = "context";
+    p.textContent = text;
+    return p;
+  });
+}
+
+/** The two choices of a start: what it is for, and how long. */
+function startFields(offer: StartOffer) {
+  const intention = document.createElement("input");
+  intention.type = "text";
+  intention.value = offer.name;
+  intention.maxLength = 120;
+  intention.setAttribute("aria-label", "What is this for?");
+  keepKeys(intention);
+  const picker = document.createElement("div");
+  picker.className = "minutes";
+  picker.setAttribute("role", "group");
+  picker.setAttribute("aria-label", "How long");
+  let minutes = offer.minutes[0] ?? 0;
+  const choices: HTMLButtonElement[] = offer.minutes.map((m) => {
+    const b = document.createElement("button");
+    b.className = "proceed minute";
+    b.textContent = `${m} min`;
+    b.setAttribute("aria-pressed", String(m === minutes));
+    b.addEventListener("click", () => {
+      minutes = m;
+      for (const c of choices) c.setAttribute("aria-pressed", String(c === b));
+    });
+    return b;
+  });
+  picker.append(...choices);
+  return { intention, picker, minutes: () => minutes };
 }
 
 /**
@@ -181,6 +239,7 @@ button:focus-visible { outline: 2px solid var(--clay); outline-offset: 3px; }
 /* Start: the planted moment, named, timed, one breath away. */
 .start { margin-top: 2.618rem; padding-top: 1.618rem; border-top: 1px solid var(--rule); }
 .start-lead { font-size: 0.9375rem; color: var(--muted); margin: 0 0 1rem; }
+.context { font-size: 0.875rem; color: var(--muted); margin: 0 0 0.5rem; }
 .start .breath { width: 2rem; height: 2rem; margin-bottom: 1rem; }
 input {
   font: inherit; font-size: 0.9375rem; width: 100%; box-sizing: border-box;
@@ -229,9 +288,7 @@ export function showGate(options: GateOptions): Promise<boolean> {
   const card = document.createElement("div");
   card.className = "card";
 
-  const dwell = document.createElement("p");
-  dwell.className = "dwell";
-  dwell.textContent = `${options.dwellMinutes} minutes here today`;
+  const time = dwellLine(options.dwellMs);
 
   if (options.friction.type === "breath") {
     const pacer = document.createElement("div");
@@ -256,7 +313,12 @@ export function showGate(options: GateOptions): Promise<boolean> {
   abort.textContent = options.abortLabel;
 
   actions.append(proceed, abort);
-  card.insertBefore(dwell, card.firstChild);
+  if (time !== null) {
+    const dwell = document.createElement("p");
+    dwell.className = "dwell";
+    dwell.textContent = time;
+    card.insertBefore(dwell, card.firstChild);
+  }
   card.append(prompt, actions);
 
   // The start offer: name the intention, pick how long, take one breath. More
@@ -264,42 +326,23 @@ export function showGate(options: GateOptions): Promise<boolean> {
   const offer = options.start;
   let begin: HTMLButtonElement | null = null;
   let intention: HTMLInputElement | null = null;
-  let minutes = offer?.minutes[0] ?? 0;
+  let chosen = () => offer?.minutes[0] ?? 0;
   if (offer !== undefined) {
     const section = document.createElement("div");
     section.className = "start";
     const lead = document.createElement("p");
     lead.className = "start-lead";
-    lead.textContent = `${offer.name} is planted for today. Start it?`;
+    lead.textContent = offerLine(offer);
     const pacer = document.createElement("div");
     pacer.className = "breath";
     pacer.style.setProperty("--cycles", "1");
-    intention = document.createElement("input");
-    intention.type = "text";
-    intention.value = offer.name;
-    intention.maxLength = 120;
-    intention.setAttribute("aria-label", "What is this for?");
-    keepKeys(intention);
-    const picker = document.createElement("div");
-    picker.className = "minutes";
-    picker.setAttribute("role", "group");
-    picker.setAttribute("aria-label", "How long");
-    const choices: HTMLButtonElement[] = [];
-    for (const m of offer.minutes) {
-      const b = document.createElement("button");
-      b.className = "proceed minute";
-      b.textContent = `${m} min`;
-      b.setAttribute("aria-pressed", String(m === minutes));
-      b.addEventListener("click", () => {
-        minutes = m;
-        for (const c of choices) c.setAttribute("aria-pressed", String(c === b));
-      });
-      choices.push(b);
-    }
-    picker.append(...choices);
+    const fields = startFields(offer);
+    intention = fields.intention;
+    const picker = fields.picker;
+    chosen = fields.minutes;
     begin = document.createElement("button");
     begin.className = "proceed";
-    section.append(lead, pacer, intention, picker, begin);
+    section.append(lead, ...contextLines(offer), pacer, intention, picker, begin);
     card.append(section);
   }
 
@@ -312,7 +355,7 @@ export function showGate(options: GateOptions): Promise<boolean> {
   // you are waiting for is the thing you are looking at.
   const holds = [holdButton(proceed, options.proceedLabel, holdSeconds(options.friction))];
   if (offer !== undefined && begin !== null) {
-    const label = `Start ${offer.name}`;
+    const label = startLabel(offer);
     begin.textContent = label;
     holds.push(holdButton(begin, label, holdSeconds(START_FRICTION)));
   }
@@ -343,7 +386,7 @@ export function showGate(options: GateOptions): Promise<boolean> {
         intention?.focus(); // Naming it is the point; an empty intention starts nothing.
         return;
       }
-      offer.onStart({ minutes, intention: said });
+      offer.onStart({ minutes: chosen(), intention: said });
       close(true);
     });
   });
@@ -369,6 +412,9 @@ input {
   background: transparent; color: var(--ink); border: 1px solid var(--rule); border-radius: 2px;
 }
 .row { display: flex; gap: 0.5rem; justify-content: flex-end; }
+.context { font-size: 0.875rem; color: var(--muted); }
+.minutes { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 0 0 0.75rem; }
+.minute[aria-pressed="true"] { color: var(--ink); border-color: var(--ink); }
 button {
   font: inherit; font-size: 0.875rem; padding: 0.375rem 0.75rem; border-radius: 2px; cursor: pointer;
   background: transparent; color: var(--muted); border: 1px solid var(--rule);
@@ -422,6 +468,60 @@ export function showReflection(name: string): Promise<string | null> {
     skip.addEventListener("click", () => close(null));
     input.addEventListener("keydown", (e) => {
       if (e.key === "Enter") close(input.value.trim() || null);
+      if (e.key === "Escape") close(null);
+    });
+  });
+}
+
+/**
+ * Arriving at a linked site: a quiet note in the corner offering its moment.
+ * Nothing is paused or covered and no focus is taken. Resolves with the choice,
+ * or null for "Not now".
+ */
+export function showOffer(offer: StartOffer): Promise<StartChoice | null> {
+  if (document.getElementById(OFFER_HOST_ID) !== null) {
+    return Promise.resolve(null);
+  }
+  const host = document.createElement("div");
+  host.id = OFFER_HOST_ID;
+  const root = host.attachShadow({ mode: "closed" });
+  const style = document.createElement("style");
+  style.textContent = REFLECT_STYLE;
+  const note = document.createElement("div");
+  note.className = "note";
+  note.setAttribute("role", "region");
+  note.setAttribute("aria-label", startLabel(offer));
+  const line = document.createElement("p");
+  line.textContent = offerLine(offer);
+  const { intention, picker, minutes } = startFields(offer);
+  const row = document.createElement("div");
+  row.className = "row";
+  const skip = document.createElement("button");
+  skip.textContent = "Not now";
+  const begin = document.createElement("button");
+  begin.textContent = offer.momentId !== undefined ? "Start" : "Plant and start";
+  row.append(skip, begin);
+  note.append(line, ...contextLines(offer), intention, picker, row);
+  root.append(style, note);
+  document.documentElement.append(host);
+
+  return new Promise((resolve) => {
+    const close = (choice: StartChoice | null): void => {
+      host.remove();
+      resolve(choice);
+    };
+    const start = (): void => {
+      const said = intention.value.trim();
+      if (said === "") {
+        intention.focus();
+        return;
+      }
+      close({ minutes: minutes(), intention: said });
+    };
+    skip.addEventListener("click", () => close(null));
+    begin.addEventListener("click", start);
+    intention.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") start();
       if (e.key === "Escape") close(null);
     });
   });
