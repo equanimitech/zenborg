@@ -6,7 +6,7 @@
 //!
 //! Architecture:
 //!   TS synced() adapter
-//!       ↓  invoke("vault_read_collection" | "vault_write_collection")
+//!       ↓  invoke("vault_read_collection" | "vault_replace_collection")
 //!   Tauri commands (this module)
 //!       ↓
 //!   fs.rs (atomic read/write)  ←  watcher.rs (notify → frontend events)
@@ -22,7 +22,7 @@ use std::sync::Arc;
 
 use tauri::{AppHandle, Emitter, Manager, State};
 
-use self::fs::{read_collection, vault_root, write_collection};
+use self::fs::{read_collection, replace_collection, vault_root, write_collection};
 use self::write_tracker::SelfWriteTracker;
 
 /// Managed state — shared SelfWriteTracker across commands and watcher.
@@ -60,6 +60,17 @@ pub fn vault_write_collection(
     state: State<'_, VaultState>,
 ) -> Result<(), String> {
     write_collection(&collection, &json, &state.tracker)
+}
+
+/// Compare-and-write; false means the file changed since `expected` was read.
+#[tauri::command]
+pub fn vault_replace_collection(
+    collection: String,
+    expected: Option<String>,
+    json: String,
+    state: State<'_, VaultState>,
+) -> Result<bool, String> {
+    replace_collection(&collection, expected.as_deref(), &json, &state.tracker)
 }
 
 /// Raw activity-log files for local days `from..=to` (`YYYY-MM-DD`).

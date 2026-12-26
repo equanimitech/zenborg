@@ -81,6 +81,9 @@ app must not trash the real vault.
 - **Order is explicit.** Anything whose display order matters carries an integer `order`.
 - **Fail soft.** A missing or malformed collection means *empty*, never an error.
 - **Preserve unknown fields on write**, or an older build silently deletes a newer one's data.
+- **The app saves edits, not collections.** A save replays the fields it changed onto the file as
+  it is now (`src/infrastructure/vault/edits.ts`), and writes only if the file hasn't moved since.
+  `writeCollection` overwrites whole and is for imports only. The app wins a same-field conflict.
 
 ### Two implementations, pay twice
 

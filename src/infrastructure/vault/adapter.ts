@@ -14,13 +14,19 @@ import type { CollectionName } from "@/domain/registry";
 // Commands
 // ────────────────────────────────────────────────────────────────────────
 
+/** A collection as it is on disk: the exact text, and what it parses to. */
+export interface CollectionFile<T> {
+  raw: string;
+  value: Record<string, T>;
+}
+
 /**
  * Read a collection from the vault. Returns null if the file doesn't exist
  * (e.g. first boot, collection never written).
  */
-export async function readCollection<T>(
+export async function readCollectionFile<T>(
   collection: CollectionName,
-): Promise<Record<string, T> | null> {
+): Promise<CollectionFile<T> | null> {
   const raw = await invoke<string | null>("vault_read_collection", {
     collection,
   });
@@ -28,16 +34,23 @@ export async function readCollection<T>(
     return null;
   }
   try {
-    return JSON.parse(raw) as Record<string, T>;
+    return { raw, value: JSON.parse(raw) as Record<string, T> };
   } catch (error) {
     console.error(`[vault] Failed to parse ${collection}:`, error);
     throw new Error(`Malformed JSON in ${collection}.json`);
   }
 }
 
+/** `readCollectionFile`, when only the value matters. */
+export async function readCollection<T>(
+  collection: CollectionName,
+): Promise<Record<string, T> | null> {
+  return (await readCollectionFile<T>(collection))?.value ?? null;
+}
+
 /**
- * Write a collection to the vault. Always a full replace — Legend State's
- * `set` handler passes us the complete value, so we don't need to merge.
+ * Overwrite a collection whole, whatever is on disk. Only for an import, where
+ * replacing is the point; a save goes through `replaceCollection`.
  * Atomic on the Rust side (temp file + rename).
  */
 export async function writeCollection<T>(
@@ -47,6 +60,24 @@ export async function writeCollection<T>(
   const json = JSON.stringify(value, null, 2);
   await invoke<void>("vault_write_collection", {
     collection,
+    json,
+  });
+}
+
+/**
+ * Write a collection only if the file still holds `expected` (null: still
+ * doesn't exist). Returns false, having written nothing, when someone else
+ * wrote it since.
+ */
+export async function replaceCollection(
+  collection: CollectionName,
+  expected: string | null,
+  value: Record<string, unknown>,
+): Promise<boolean> {
+  const json = JSON.stringify(value, null, 2);
+  return invoke<boolean>("vault_replace_collection", {
+    collection,
+    expected,
     json,
   });
 }
