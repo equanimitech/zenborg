@@ -44,6 +44,9 @@ const VAULT_DIR_ENVS: &[&str] = &["ZENBORG_HOME", "KAIROS_HOME"];
 /// change events for it, so the app follows a pointer the MCP server wrote.
 /// It is deliberately absent from `DomainModelRegistry` on the TS side, where
 /// the record-of-UUID shape does matter.
+///
+/// `fences` is the other exception: rules plus openings and the pass allowance,
+/// whose shapes the TS domain owns (`src/domain/intervention/FenceRecords.ts`).
 pub const ALLOWED_COLLECTIONS: &[&str] = &[
     "moments",
     "areas",
@@ -58,6 +61,7 @@ pub const ALLOWED_COLLECTIONS: &[&str] = &[
     "relationships",
     "routines",
     "activeMoment",
+    "fences",
 ];
 
 fn validate_collection(name: &str) -> Result<(), String> {

@@ -65,6 +65,11 @@ its own shape and its own module (`src/infrastructure/vault/active-moment.ts`). 
 another singleton is a design decision; the parity test in
 `src/infrastructure/vault/__tests__/collections-sync.test.ts` makes you declare it.
 
+`fences.json` is the other file outside the registry: rules plus planned openings and the pass
+allowance. The app (`src/infrastructure/vault/fence-store.ts`) and the MCP server
+(`mcp-server/fences.ts`) both write it, through the same use cases in
+`src/application/use-cases/fences.ts` and the same merge in `src/domain/intervention/FenceRecords.ts`.
+
 The debug/release split matters — running a dev build against a locally installed release
 app must not trash the real vault.
 

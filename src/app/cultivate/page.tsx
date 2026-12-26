@@ -3,6 +3,7 @@
 import { useValue } from "@legendapp/state/react";
 import { CycleDeck } from "@/components/CycleDeck";
 import { DnDProvider } from "@/components/DnDProvider";
+import { FencesSection } from "@/components/fences/FencesSection";
 import { LandscapePrompt } from "@/components/LandscapePrompt";
 import { MomentFormDialog } from "@/components/MomentFormDialog";
 import { Timeline } from "@/components/Timeline";
@@ -97,6 +98,7 @@ export default function CultivatePage() {
           </div>
 
           <div className="flex-shrink-0">
+            <FencesSection />
             <CycleDeck />
           </div>
         </main>
