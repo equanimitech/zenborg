@@ -10,6 +10,9 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type { CollectionName } from "@/domain/registry";
 
+/** Every vault file these commands reach: the collections, plus `fences`. */
+export type VaultFile = CollectionName | "fences";
+
 // ────────────────────────────────────────────────────────────────────────
 // Commands
 // ────────────────────────────────────────────────────────────────────────
@@ -25,7 +28,7 @@ export interface CollectionFile<T> {
  * (e.g. first boot, collection never written).
  */
 export async function readCollectionFile<T>(
-  collection: CollectionName,
+  collection: VaultFile,
 ): Promise<CollectionFile<T> | null> {
   const raw = await invoke<string | null>("vault_read_collection", {
     collection,
@@ -70,7 +73,7 @@ export async function writeCollection<T>(
  * wrote it since.
  */
 export async function replaceCollection(
-  collection: CollectionName,
+  collection: VaultFile,
   expected: string | null,
   value: Record<string, unknown>,
 ): Promise<boolean> {
@@ -115,7 +118,7 @@ interface VaultChangeEvent {
  * another device's sync).
  */
 export async function subscribeToCollection(
-  collection: CollectionName,
+  collection: VaultFile,
   onChange: () => void,
 ): Promise<UnlistenFn> {
   return listen<VaultChangeEvent>("vault:collection-changed", (event) => {

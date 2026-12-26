@@ -116,7 +116,7 @@ it.concurrent(
       phase: "NIGHT",
       future: "x",
     });
-    expect(g$.m1.phase!.peek()).toBe("NIGHT");
+    expect(g$.m1.peek().phase).toBe("NIGHT");
   },
 );
 

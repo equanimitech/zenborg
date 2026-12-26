@@ -6,10 +6,10 @@ import type {
   CrossingTallyPort,
   FenceStorePort,
 } from "../src/application/ports.ts";
+import { rulesIn, withRules } from "../src/domain/intervention/FenceRecords.ts";
 import {
   isOpeningLive,
   isOpeningRecord,
-  isRuleRecord,
   PASS_ALLOWANCE_ID,
   type OpeningRecord,
   type PassAllowanceRecord,
@@ -68,11 +68,7 @@ export function readFenceRecords(root: string): Record<string, unknown> {
  * none of them meets one, and `writeFencesFile` carries them back untouched.
  */
 export function readFencesFile(root: string): Record<string, RuleSpec> {
-  const rules: Record<string, RuleSpec> = {};
-  for (const [id, value] of Object.entries(readFenceRecords(root))) {
-    if (isRuleRecord(value)) rules[id] = value as RuleSpec;
-  }
-  return rules;
+  return rulesIn(readFenceRecords(root));
 }
 
 /** Atomic write: temp file in the same directory, then rename — same
@@ -82,13 +78,7 @@ export function writeFencesFile(
   root: string,
   all: Record<string, RuleSpec>,
 ): void {
-  // Rules are replaced whole; everything else in the file (openings, the
-  // allowance, a newer build's records) is preserved.
-  const kept: Record<string, unknown> = {};
-  for (const [id, value] of Object.entries(readFenceRecords(root))) {
-    if (!isRuleRecord(value)) kept[id] = value;
-  }
-  writeRecords(root, { ...kept, ...all });
+  writeRecords(root, withRules(readFenceRecords(root), all));
 }
 
 function writeRecords(root: string, all: Record<string, unknown>): void {

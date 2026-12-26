@@ -19,6 +19,10 @@ const NON_COLLECTION_VAULT_FILES = [
   // server's set_active_moment; read by keel to surface the intention in every
   // Claude Code session. Owned by src/infrastructure/vault/active-moment.ts.
   "activeMoment",
+  // Rules, planned openings and the pass allowance. Written here and by the MCP
+  // server through the same use cases; read by the extension and the plugin.
+  // Owned by src/infrastructure/vault/fence-store.ts.
+  "fences",
 ] as const;
 
 /**
@@ -51,7 +55,7 @@ describe("vault collections — Rust/TS parity", () => {
     for (const file of NON_COLLECTION_VAULT_FILES) {
       expect(
         [...EXPORTABLE_MODELS] as string[],
-        `${file} is a singleton pointer, not a Record<uuid, Entity> — it must not join EXPORTABLE_MODELS`,
+        `${file} is not a Record<uuid, Entity> — it must not join EXPORTABLE_MODELS`,
       ).not.toContain(file);
     }
   });
